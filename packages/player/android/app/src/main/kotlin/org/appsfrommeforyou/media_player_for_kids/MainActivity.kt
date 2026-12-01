@@ -1,7 +1,9 @@
 package org.appsfrommeforyou.media_player_for_kids
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -28,6 +30,9 @@ class MainActivity: AudioServiceActivity() {
     private var eventSink: EventChannel.EventSink? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
 
+    private var a2dpProxy: BluetoothProfile? = null
+    private var headsetProxy: BluetoothProfile? = null
+
     companion object {
         private const val TAG = "MainActivity"
     }
@@ -35,6 +40,7 @@ class MainActivity: AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         GeneratedPluginRegistrant.registerWith(flutterEngine)
+        ensureBluetoothProxies()
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -97,6 +103,19 @@ class MainActivity: AudioServiceActivity() {
                 eventSink = null
             }
         })
+    }
+
+    override fun onDestroy() {
+        try {
+            val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+            a2dpProxy?.let { adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }
+            headsetProxy?.let { adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "closeProfileProxy failed", t)
+        }
+        a2dpProxy = null
+        headsetProxy = null
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(
@@ -163,19 +182,110 @@ class MainActivity: AudioServiceActivity() {
             }
     }
 
+    // AudioDeviceInfo.getAddress() is only public API since API 28 (Android 9).
+    // On Android 8.1 (API 27) it is hidden and may be empty or not the MAC, so
+    // Bluetooth outputs could never be matched to bonded devices (keyed by MAC).
+    // Fall back to resolving the MAC via Bluetooth profile proxies / bonded list.
+    private fun resolveDeviceAddress(device: AudioDeviceInfo, type: String): String {
+        var direct = ""
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                direct = device.address ?: ""
+            } catch (t: Throwable) {
+                Log.w(TAG, "device.address failed for ${device.id}", t)
+            }
+            if (direct.isNotBlank()) return direct
+        }
+        if (type != "bluetooth") return direct
+
+        if (!hasBluetoothConnectPermission()) return ""
+        return try {
+            val name = device.productName?.toString()?.trim().orEmpty()
+            val proxy = if (device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                headsetProxy
+            } else {
+                a2dpProxy
+            }
+            val connected = proxy?.connectedDevices.orEmpty()
+            val byName = if (name.isNotEmpty()) {
+                connected.filter { it.name?.trim().equals(name, ignoreCase = true) }
+            } else {
+                emptyList()
+            }
+            when {
+                byName.isNotEmpty() -> byName.first().address
+                connected.size == 1 -> connected.first().address
+                else -> {
+                    val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+                    val bondedMatches = if (name.isNotEmpty()) {
+                        adapter?.bondedDevices.orEmpty()
+                            .filter { it.name?.trim().equals(name, ignoreCase = true) }
+                    } else {
+                        emptyList()
+                    }
+                    if (bondedMatches.size == 1) bondedMatches.first().address else ""
+                }
+            } ?: ""
+        } catch (t: Throwable) {
+            Log.w(TAG, "resolveDeviceAddress failed for ${device.id}", t)
+            ""
+        }
+    }
+
+    private val profileListener = object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+            when (profile) {
+                BluetoothProfile.A2DP -> a2dpProxy = proxy
+                BluetoothProfile.HEADSET -> headsetProxy = proxy
+                else -> return
+            }
+            if (profile == BluetoothProfile.A2DP && eventSink != null) {
+                sendDeviceStateEvent()
+            }
+        }
+
+        override fun onServiceDisconnected(profile: Int) {
+            when (profile) {
+                BluetoothProfile.A2DP -> a2dpProxy = null
+                BluetoothProfile.HEADSET -> headsetProxy = null
+            }
+        }
+    }
+
+    private fun ensureBluetoothProxies() {
+        if (!hasBluetoothConnectPermission()) return
+        try {
+            val adapter: BluetoothAdapter =
+                getSystemService(BluetoothManager::class.java)?.adapter ?: return
+            if (a2dpProxy == null) {
+                adapter.getProfileProxy(this, profileListener, BluetoothProfile.A2DP)
+            }
+            if (headsetProxy == null) {
+                adapter.getProfileProxy(this, profileListener, BluetoothProfile.HEADSET)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "getProfileProxy failed", t)
+        }
+    }
+
     private fun getAvailableMediaDevices(): List<Map<String, String>> {
         val audioManager = getSystemService(AudioManager::class.java) ?: return emptyList()
 
         return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .mapNotNull { device ->
                 val type = mapAudioDeviceType(device.type) ?: return@mapNotNull null
+                val address = resolveDeviceAddress(device, type)
+                if (type == "bluetooth") {
+                    Log.i(TAG, "BT output id=${device.id} androidType=${device.type} " +
+                        "product=${device.productName} address=$address")
+                }
                 mapOf(
                     "id" to device.id.toString(),
                     "type" to type,
                     "androidType" to device.type.toString(),
                     "name" to (device.productName?.toString()?.takeIf { it.isNotBlank() }
                         ?: defaultNameForType(type)),
-                    "address" to device.address,
+                    "address" to address,
                 )
             }
     }

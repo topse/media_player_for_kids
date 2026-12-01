@@ -47,6 +47,7 @@ The app is designed for children to browse and play curated media from a CouchDB
 5. Configure hearing constraint behaviour (Hörregeln section):
    - set minimum play duration (0–120 s, default 15 s) — below this, sessions are not counted and audiobook positions are not saved
    - set grace period / Kulanzzeit (1–30 min, default 5 min) — if remaining item time is within this window when the allowance expires, playback may finish
+6. Toggle the emergency overrides (`ignoreConstraints`, `ignoreDateSettings`). These must live on the **main** admin settings page, not inside a sub-page — they once sat at the top of the audio-device volume page, where nobody looking for them found them.
 
 ## Functional Requirements
 
@@ -237,6 +238,7 @@ Implications:
 
 - Non-Bluetooth devices: config applies per logical type (e.g. all wired headsets share one volume limit).
 - Bluetooth devices: config is keyed per bonded device MAC address when known, allowing separate volume limits for different headphones.
+- The MAC of a *connected* Bluetooth output must be resolvable on every supported Android version. `AudioDeviceInfo.getAddress()` is only public since Android 9; on Android 8.x (seen on a Moto G5 / 8.1) the connected speaker could not be matched to its bonded entry, so the admin page showed it as "unavailable" while it was playing and its limit never applied. The native side therefore falls back to the Bluetooth profile proxy / bonded-device name match.
 - The app does not and cannot switch the active audio output device. Android handles media routing automatically.
 - The app detects the current output device and applies the matching volume attenuation.
 

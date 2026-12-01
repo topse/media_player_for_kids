@@ -19,6 +19,7 @@ import 'package:player/hearing_stats_service.dart';
 import 'package:shared/shared.dart';
 import 'package:player/audio_device_service.dart';
 import 'package:player/admin/audio_device_admin_page.dart';
+import 'package:player/admin/emergency_override_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:watch_it/watch_it.dart';
 
@@ -784,6 +785,8 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
             label: l10n.adminGraceSliderLabel(_gracePeriodMinutes),
             onChanged: (v) => _setGracePeriodMinutes(v.round()),
           ),
+          const Divider(),
+          const EmergencyOverrideCard(),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.info_outline),
