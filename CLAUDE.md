@@ -20,6 +20,10 @@ Scope split between files:
 
 `packages/player/CHANGELOG.md` and `packages/companion/CHANGELOG.md` record user-visible changes per release, in German. Keep them short: one headline-style bullet per change, no sub-bullets, no explanations, no implementation details — the why belongs in commits, code comments and this file.
 
+## No timers without a compelling reason
+
+Do not introduce new timers, periodic jobs or polling without a compelling reason. Prefer hooking into existing events (lifecycle changes, pause, seek, page exit, stream/replication events) and reconciling state when such an event arrives. If a timer really seems necessary, name the concrete failure it prevents and get agreement first — never add one as a "while we're at it" extra. This has gone wrong several times: periodic work caused the player's mid-playback lag (see `packages/player/CLAUDE.md`, "Performance contracts"), and a proposed periodic audiobook-position save would have produced a new revision of a replicated document every 30 s while the event-driven save points already covered the need.
+
 ## Project Overview
 
 A two-app system for curated children's media playback with parental controls:

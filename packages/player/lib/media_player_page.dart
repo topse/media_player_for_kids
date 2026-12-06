@@ -150,6 +150,18 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   void _saveCurrentPosition() {
     if (!widget.item.isAudioBook) return;
     if (!_audioIsForOurItem()) return;
+    final svc = di<PlayPositionService>();
+    final itemId = widget.item.id!;
+    final title = widget.item.name;
+
+    // A completed playlist is done, whatever currentIndex/position claim:
+    // after STATE_ENDED ExoPlayer may already have reset the index, so the
+    // near-end check below would see track 0 and save a bogus position.
+    if (_playlistHasEnded()) {
+      svc.saveDone(itemId, title: title);
+      return;
+    }
+
     final currentIndex = _audioService.player.currentIndex;
     if (currentIndex == null) return;
     final position = _audioService.player.position;
@@ -159,10 +171,6 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     final isNearEnd =
         currentIndex == lastTrackIndex &&
         position.inMilliseconds >= (lastTrackDurationMs - 30000);
-
-    final svc = di<PlayPositionService>();
-    final itemId = widget.item.id!;
-    final title = widget.item.name;
 
     if (isNearEnd) {
       svc.saveDone(itemId, title: title);
@@ -194,8 +202,56 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     _scheduleAllowanceTimer();
   }
 
+  /// True when the singleton player has run our (non-repeating) playlist to
+  /// its natural end.
+  ///
+  /// Deliberately does NOT require `nextIndex == null`: after STATE_ENDED
+  /// ExoPlayer resets `currentIndex` internally, and while the screen is off
+  /// that reset can already be visible when the `completed` event is
+  /// processed — `nextIndex` is then non-null and the end went unnoticed (the
+  /// page stayed open on wake and the audiobook was never marked done).
+  /// With `LoopMode.off` and a plain sequential playlist (shuffle is
+  /// pre-applied in Dart), `completed` only ever occurs at the true end.
+  bool _playlistHasEnded() {
+    final player = _audioService.player;
+    return player.processingState == ProcessingState.completed &&
+        player.loopMode == LoopMode.off &&
+        _audioIsForOurItem();
+  }
+
+  /// Natural-end handling: records completion, marks audiobooks done, stops
+  /// the player and closes the page. Idempotent — reachable both from the
+  /// `processingStateStream` listener and from the wake-up check in
+  /// [didChangeAppLifecycleState].
+  void _onPlaylistCompleted() {
+    if (!mounted || _completedNaturally) return;
+    _log.info('playlist complete — stopping and closing player');
+    _completedNaturally = true;
+    _allowanceTimer?.cancel();
+    di<HearingStatsService>().recordPlayCompletion(widget.item.id!);
+    _clearNewFlagIfThresholdMet();
+    if (widget.item.isAudioBook) {
+      di<PlayPositionService>().saveDone(
+        widget.item.id!,
+        title: widget.item.name,
+      );
+    }
+    // Stop before popping: after completed, ExoPlayer resets currentIndex
+    // internally, which could trigger auto-advance on the singleton player
+    // while the page dismiss animation is still running.
+    _audioService.stop();
+    Navigator.of(context).pop();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Waking from standby: the playlist may have finished while the screen
+      // was off without the completion listener acting on it. Reconcile now
+      // so the kid lands in the directory and the audiobook is marked done.
+      if (_playlistHasEnded()) _onPlaylistCompleted();
+      return;
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       di<HearingStatsService>().persistActiveSession();
@@ -384,32 +440,13 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     // With LoopMode.all (repeat==true) the player never reaches
     // ProcessingState.completed, so this fires only when repeat is off.
     _completionSub = _audioService.player.processingStateStream.listen((state) {
-      // nextIndex == null confirms we are at the true end of the playlist
-      // (not a transient completed state between tracks).
-      // We stop the player immediately before popping: after completed,
-      // ExoPlayer resets currentIndex internally, which would make nextIndex
-      // non-null again and could trigger auto-advance on the singleton player
-      // while the page dismiss animation is still running.
       _log.info(
         'processingState: $state  '
         'currentIndex=${_audioService.player.currentIndex}  '
         'nextIndex=${_audioService.player.nextIndex}',
       );
-      if (state == ProcessingState.completed &&
-          _audioService.player.nextIndex == null &&
-          mounted) {
-        _log.info('playlist complete — stopping and closing player');
-        _completedNaturally = true;
-        di<HearingStatsService>().recordPlayCompletion(widget.item.id!);
-        _clearNewFlagIfThresholdMet();
-        if (widget.item.isAudioBook) {
-          di<PlayPositionService>().saveDone(
-            widget.item.id!,
-            title: widget.item.name,
-          );
-        }
-        _audioService.stop();
-        Navigator.of(context).pop();
+      if (state == ProcessingState.completed && _playlistHasEnded()) {
+        _onPlaylistCompleted();
       }
     });
   }

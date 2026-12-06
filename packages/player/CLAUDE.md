@@ -83,6 +83,7 @@ The app is designed for children to browse and play curated media from a CouchDB
   - **Save before seek/skip.** Every user seek and skip-next / skip-previous — from the on-page controls **and** from external surfaces (media notification, lock screen, headset buttons, Android Auto) — calls the position-save path BEFORE finalising the segment, so a valid segment ending in a seek-away still saves the pre-seek position. After `recordSeek`, the new (post-seek) segment starts at 0 ms and won't pass the gate until it reaches the threshold itself.
   - "Done" markers are never overwritten by a session in which the current segment hasn't met the threshold.
   - Near-end detection (last track, within 30 s of end) always saves as done, regardless of the current segment.
+  - **Completion must not depend on the page seeing the event live.** A playlist that ends while the screen is off must still be marked done and close the player — at the latest when the app returns to the foreground. A `completed` state is treated as the natural end without requiring `nextIndex == null`: ExoPlayer resets the index after ending, and in the background that reset could already be visible when the event was handled, so the end was ignored, the page stayed open and the audiobook kept its screen-off position.
 
 ### Per-segment minimum-play threshold
 
@@ -262,4 +263,4 @@ When extending this package:
 
 ## Open TODO from README
 
-- When a media item has ended its playlist, the play button should show a play icon and allow restart.
+- When a media item has ended its playlist, the play button should show a play icon and allow restart

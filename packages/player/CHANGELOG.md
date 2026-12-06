@@ -1,5 +1,8 @@
 # Changelog – Player
 
+## 2.18.2 - 2026-12-06
+- Hörbuch, das bei ausgeschaltetem Display zu Ende läuft, wird als fertig markiert und der Player beim Aufwachen geschlossen
+
 ## 2.18.0 - 2026-12-01
 - Bluetooth-Lautstärkebegrenzung funktioniert jetzt auch unter Android 8
 - Notfall-Overrides der Hörregeln direkt in den Admin-Einstellungen
