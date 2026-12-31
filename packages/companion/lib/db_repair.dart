@@ -296,10 +296,11 @@ typedef _ItemMapRewriter = CouchDocumentBase? Function(
   Set<String> validItemIds,
 );
 
-/// Removes date-based visibility rules that are no longer relevant.
-/// This includes:
-/// - "from" dates that are in the past (content is already visible)
-/// - "to" dates that have already passed (content should no longer be restricted)
+/// Removes "from" dates that are in the past: the content is visible already, so
+/// they have no effect any more.
+///
+/// "to" dates are never removed. A passed one is what keeps the content hidden;
+/// only the parent may delete it.
 Future<void> _cleanupExpiredDateRules(
   DartCouchDb db, {
   void Function(String task, double progress)? onProgress,
@@ -314,38 +315,12 @@ Future<void> _cleanupExpiredDateRules(
   for (final row in allDocsResult.rows) {
     final doc = row.doc;
     if (doc is MediaBase) {
-      bool needsUpdate = false;
-      String? newFromDateTime;
-      String? newToDateTime;
-
-      // Check if "from" date is in the past
-      if (doc.fromDateTime != null) {
-        final fromDate = DateTime.parse(doc.fromDateTime!);
-        if (fromDate.isBefore(DateTime.now())) {
-          _log.fine('Removing expired "from" date from ${doc.name} (${doc.id})');
-          newFromDateTime = null;
-          needsUpdate = true;
-        }
-      }
-
-      // Check if "to" date has passed
-      if (doc.toDateTime != null) {
-        final toDate = DateTime.parse(doc.toDateTime!);
-        if (toDate.isBefore(DateTime.now())) {
-          _log.fine('Removing expired "to" date from ${doc.name} (${doc.id})');
-          newToDateTime = null;
-          needsUpdate = true;
-        }
-      }
-
-      // Update the document if needed
-      if (needsUpdate) {
+      final fromDateTime = doc.fromDateTime;
+      if (fromDateTime != null &&
+          DateTime.parse(fromDateTime).isBefore(DateTime.now())) {
+        _log.fine('Removing expired "from" date from ${doc.name} (${doc.id})');
         try {
-          final updatedDoc = doc.copyWith(
-            fromDateTime: newFromDateTime,
-            toDateTime: newToDateTime,
-          );
-          await db.put(updatedDoc);
+          await db.put(doc.copyWith(fromDateTime: null));
           cleanedItems++;
         } catch (e) {
           _log.severe('Failed to update date rules for ${doc.id}: $e');

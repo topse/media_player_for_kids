@@ -1383,10 +1383,19 @@ class DayOfWeekConstraintMapper
     _$allowedDays,
     key: r'allowed_days',
   );
+  static bool _$includeHolidays(DayOfWeekConstraint v) => v.includeHolidays;
+  static const Field<DayOfWeekConstraint, bool> _f$includeHolidays = Field(
+    'includeHolidays',
+    _$includeHolidays,
+    key: r'include_holidays',
+    opt: true,
+    def: false,
+  );
 
   @override
   final MappableFields<DayOfWeekConstraint> fields = const {
     #allowedDays: _f$allowedDays,
+    #includeHolidays: _f$includeHolidays,
   };
 
   @override
@@ -1398,7 +1407,10 @@ class DayOfWeekConstraintMapper
       HearingConstraintMapper.ensureInitialized();
 
   static DayOfWeekConstraint _instantiate(DecodingData data) {
-    return DayOfWeekConstraint(allowedDays: data.dec(_f$allowedDays));
+    return DayOfWeekConstraint(
+      allowedDays: data.dec(_f$allowedDays),
+      includeHolidays: data.dec(_f$includeHolidays),
+    );
   }
 
   @override
@@ -1473,7 +1485,7 @@ abstract class DayOfWeekConstraintCopyWith<
     implements HearingConstraintCopyWith<$R, $In, $Out> {
   ListCopyWith<$R, int, ObjectCopyWith<$R, int, int>> get allowedDays;
   @override
-  $R call({List<int>? allowedDays});
+  $R call({List<int>? allowedDays, bool? includeHolidays});
   DayOfWeekConstraintCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
     Then<$Out2, $R2> t,
   );
@@ -1495,12 +1507,16 @@ class _DayOfWeekConstraintCopyWithImpl<$R, $Out>
         (v) => call(allowedDays: v),
       );
   @override
-  $R call({List<int>? allowedDays}) => $apply(
-    FieldCopyWithData({if (allowedDays != null) #allowedDays: allowedDays}),
+  $R call({List<int>? allowedDays, bool? includeHolidays}) => $apply(
+    FieldCopyWithData({
+      if (allowedDays != null) #allowedDays: allowedDays,
+      if (includeHolidays != null) #includeHolidays: includeHolidays,
+    }),
   );
   @override
   DayOfWeekConstraint $make(CopyWithData data) => DayOfWeekConstraint(
     allowedDays: data.get(#allowedDays, or: $value.allowedDays),
+    includeHolidays: data.get(#includeHolidays, or: $value.includeHolidays),
   );
 
   @override

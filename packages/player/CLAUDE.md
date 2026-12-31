@@ -176,6 +176,8 @@ The `isNew` flag on a media item is cleared by the player only after the kid has
 - The constraint uses the existing `HearingConstraint` DSL (e.g. `PlayDurationConstraint` combined with `DayOfWeekConstraint` via logical operators).
 - Evaluation uses aggregated play stats from all items (not per-item stats).
 - The global constraint is combined with per-item/folder constraints using most-restrictive-wins semantics: if either is blocked, playback is blocked.
+- An unreadable `global-constraints` document blocks startup with a retry and must never count as "no rule"; only a missing document means no rule.
+- The holiday calendar (`holiday-calendar`) is read and subscribed to the same way; every evaluation goes through the evaluator of `HearingStatsService`, which carries it.
 - The grace period applies equally to the global constraint — if remaining item time ≤ grace threshold when global allowance expires, the child can finish the current item.
 - The `ignoreConstraints` admin override disables the global constraint along with all per-item constraints.
 - The directory-view grid marker (red timer icon, shown when an item can no longer be finished even with the grace period applied) reflects the most restrictive of per-item and global remaining allowance.
@@ -206,7 +208,7 @@ The indicator combines per-item-in-context with global using the cross-package m
 
 **Live updates during playback.** The indicator must visibly tick down while the kid listens — i.e. its source of truth must reflect the in-flight session, not just the last persisted state. The player keeps stats fresh independently of the (slower) CouchDB persist cadence to satisfy this.
 
-**The live-tick notification is scoped to the indicator only.** `HearingStatsService` fires the in-flight refresh tick on a dedicated `liveTicker` `ChangeNotifier` rather than the main one. The directory grid and player page must NOT subscribe to it — pulling them into a full re-evaluation every few seconds was the dominant cause of mid-playback lag. The allowance-timer lifetime is wall-clock based: it is set at play start and rescheduled only on real events (pause/resume, slider seek, skip-next/skip-previous, and external playlog/global-constraint sync caught by the player's `useAllDocs` subscription). The 5-second in-memory pulse must not reschedule it.
+**The live-tick notification is scoped to the indicator only.** `HearingStatsService` fires the in-flight refresh tick on a dedicated `liveTicker` `ChangeNotifier` rather than the main one. The directory grid and player page must NOT subscribe to it — pulling them into a full re-evaluation every few seconds was the dominant cause of mid-playback lag. The allowance-timer lifetime is wall-clock based: it is set at play start and rescheduled only on real events (pause/resume, slider seek, skip-next/skip-previous, and what `HearingStatsService` reports on its main channel: external playlog, global-constraint and holiday-calendar changes, and the periodic persist, which also catches duration and time-of-day rules, and AND/OR combinations with them, that flip by the clock; pure count, weekday and date rules only gate the start). The player page must listen to that channel itself: the `mediatree/by_parent` view does not contain those documents, and dart_couch 2.x emits only when a view's result changed. The 5-second in-memory pulse must not reschedule it.
 
 ## Performance contracts for constraint evaluation
 
@@ -224,6 +226,10 @@ Entry points to look at when working on the major concerns above. Each file's re
 - `lib/device_profile_gate.dart` — first-start profile choice (reuse existing vs. new, see root CLAUDE.md "Device Identity"), kid-name prompt, waiting for an adopted profile's docs, per-device service start.
 - `lib/directory_view.dart` — child-facing media browsing.
 - `lib/media_player_page.dart` — player screen, constraint gate, mid-playback allowance enforcement.
+- `lib/allowance_enforcer.dart` — mid-playback enforcement (allowance timer and re-evaluation on rule changes).
+- `lib/track_loader.dart`, `lib/close_route.dart` — loading a title's audio files and closing the player page. A missing or damaged file closes the player and records nothing; tracks are never skipped silently, which would shift saved audiobook positions.
+- `lib/login_bootstrap.dart`, `lib/replication_error.dart` — repeatable login/service start and the initial-sync error banner.
+- `lib/widgets/player_body_layout.dart` — player layout for portrait and low landscape screens.
 - `lib/hearing_stats_service.dart` — play event recording, persistence, archiving, global constraint subscription.
 - `lib/audio_player_service.dart` — playback queue, background audio, LUFS normalization, per-device volume.
 - `lib/play_position_service.dart` — audiobook position persistence.

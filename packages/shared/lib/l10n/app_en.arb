@@ -346,7 +346,7 @@
     }
   },
   "deviceProfileSyncWaitingForNetwork": "Waiting for network …",
-  "deviceProfileSyncError": "Synchronization failed. Please check storage space and connection, then restart the app.\n\n{message}",
+  "deviceProfileSyncError": "Synchronization failed. Please check storage space and connection.\n\n{message}",
   "@deviceProfileSyncError": {
     "placeholders": {
       "message": {
@@ -633,7 +633,26 @@
     }
   },
   "folderDetailNoAudioFilesFound": "No audio files found",
-  "folderDetailErrorCreatingItem": "Error creating media item",
+  "folderDetailAdoptCoverTooltip": "Use cover for this folder",
+  "folderDetailAdoptCoverNone": "No cover available",
+  "folderDetailAdoptCoverReplaceTitle": "Replace folder cover?",
+  "folderDetailAdoptCoverReplaceText": "The folder's existing cover will be replaced by the cover of \"{name}\".",
+  "@folderDetailAdoptCoverReplaceText": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "folderDetailAdoptCoverReplaceAction": "Replace",
+  "folderDetailAdoptCoverDone": "Cover of \"{name}\" applied",
+  "@folderDetailAdoptCoverDone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "folderDetailDeleteWithContents": "This will also delete all its contents.",
   "folderDetailNoValidAudioImported": "No valid audio files were imported",
   "folderDetailImportedItems": "Imported {count} item(s)",
@@ -647,6 +666,17 @@
   "folderDetailImportedFolders": "Imported {count} folder(s) as media items",
   "@folderDetailImportedFolders": {
     "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "folderDetailCreatedItemSnack": "Created \"{name}\" with {count} file(s)",
+  "@folderDetailCreatedItemSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
       "count": {
         "type": "int"
       }
@@ -691,22 +721,6 @@
     "placeholders": {
       "count": {
         "type": "int"
-      }
-    }
-  },
-  "audioImportUnsupported": "Unsupported file type: {filename}",
-  "@audioImportUnsupported": {
-    "placeholders": {
-      "filename": {
-        "type": "String"
-      }
-    }
-  },
-  "audioImportErrorAdding": "Error adding file: {error}",
-  "@audioImportErrorAdding": {
-    "placeholders": {
-      "error": {
-        "type": "String"
       }
     }
   },
@@ -767,14 +781,6 @@
       }
     }
   },
-  "audioImportSkippedFile": "Skipped unsupported file\n{filename}",
-  "@audioImportSkippedFile": {
-    "placeholders": {
-      "filename": {
-        "type": "String"
-      }
-    }
-  },
   "audioImportCompressingFile": "Compressing file\n{filename}",
   "@audioImportCompressingFile": {
     "placeholders": {
@@ -783,14 +789,46 @@
       }
     }
   },
-  "audioImportFinishedFile": "Finished file\n{filename}",
-  "@audioImportFinishedFile": {
+  "audioImportAnalyzingFile": "Analyzing loudness\n{filename}",
+  "@audioImportAnalyzingFile": {
     "placeholders": {
       "filename": {
         "type": "String"
       }
     }
   },
+  "audioImportCancelling": "Cancelling import…",
+  "audioImportCancelled": "Import cancelled. Completely imported entries: {count}",
+  "@audioImportCancelled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "audioImportFailedFiles": "Not imported: {names}\nReason: {reason}",
+  "@audioImportFailedFiles": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "audioImportNamesAndMore": "{names} and {count, plural, =1{1 more} other{{count} more}}",
+  "@audioImportNamesAndMore": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "audioImportReasonUnsupported": "Unsupported file type",
   "hearingStatsAllKids": "All Kids",
   "hearingStatsLabel": "Stats:",
   "commonMove": "Move",
@@ -830,5 +868,97 @@
     }
   },
   "selectionClearTooltip": "Clear selection",
-  "selectionMoveToNewSubfolder": "To new subfolder"
+  "selectionMoveToNewSubfolder": "To new subfolder",
+  "dayHolidays": "Holidays",
+  "constraintDayOfWeekHolidaysOnly": "Holidays only",
+  "constraintDayOfWeekPlusHolidays": "{base}, holidays",
+  "@constraintDayOfWeekPlusHolidays": {
+    "placeholders": {
+      "base": {
+        "type": "String"
+      }
+    }
+  },
+  "editorHolidaysHint": "The days are maintained in the menu under “Holidays”.",
+  "preset2xMonFri3xSatSunHolidays": "2× Mon–Fri, 3× Sat/Sun/holidays",
+  "holidayCalendarDescription": "On these days the “Holidays” selection in hearing rules applies. Dates can be imported from an ICS file (also by dropping it onto this page) or entered manually.",
+  "holidayCalendarEmpty": "No entries yet.",
+  "holidayCalendarValidUntil": "Entries up to {date}",
+  "@holidayCalendarValidUntil": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "holidayCalendarAdd": "Add",
+  "holidayCalendarImportIcs": "Import ICS",
+  "holidayCalendarAddTitle": "Add entry",
+  "holidayCalendarName": "Name",
+  "holidayCalendarYearly": "Every year",
+  "holidayCalendarImportTitle": "Import dates",
+  "holidayCalendarImportSkipped": "Skipped events: {count}",
+  "@holidayCalendarImportSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "holidayCalendarImportSimplified": "Recurring events imported only once: {count}",
+  "@holidayCalendarImportSimplified": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "holidayCalendarNoEvents": "No events found in the file.",
+  "holidayCalendarReadError": "The file could not be read: {error}",
+  "@holidayCalendarReadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "holidayCalendarLoadError": "The calendar could not be loaded: {error}",
+  "@holidayCalendarLoadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "holidayCalendarSaveError": "Saving failed.",
+  "audioImportReasonTracksMissing": "Already stored tracks were deleted, probably by a second companion. Please import again.",
+  "audioImportOtherFailures": "{count, plural, =1{Also 1 more file for another reason} other{Also {count} more files for other reasons}}",
+  "@audioImportOtherFailures": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loginFailedNetwork": "Network error. Please check your connection.",
+  "loginFailedUnsupportedServer": "The server is CouchDB {found}. CouchDB {minimum} or later is required.",
+  "@loginFailedUnsupportedServer": {
+    "placeholders": {
+      "found": {
+        "type": "String"
+      },
+      "minimum": {
+        "type": "String"
+      }
+    }
+  },
+  "loginFailedCredentials": "Login failed. Please check your credentials.",
+  "loginFailedWithReason": "Login failed: {reason}",
+  "@loginFailedWithReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  }
 }

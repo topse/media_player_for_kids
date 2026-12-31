@@ -4,9 +4,11 @@ import 'package:cross_file/cross_file.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:dart_couch_widgets/dart_couch.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 import 'package:watch_it/watch_it.dart';
 
 import 'audio_import_util.dart';
+import 'cover_image.dart';
 import 'hearing_stats_service.dart';
 import 'media_base_header.dart';
 import 'media_move_dialog.dart';
@@ -27,6 +29,30 @@ typedef ImportModeSelection = ({
   bool isNew,
   bool hidden,
 });
+
+/// The document of an item that is about to be imported. Takes the whole
+/// [selection] so that no option of the import dialog can get lost on the way.
+MediaItem buildImportItem({
+  required String id,
+  required String name,
+  required String? parent,
+  required int sortHint,
+  required ImportModeSelection selection,
+}) => MediaItem(
+  id: id,
+  name: name,
+  parent: parent,
+  sortHint: sortHint,
+  media: [],
+  repeat: false,
+  shuffle: false,
+  showTrackCoverRatherThanItemCover: false,
+  isAudioBook: selection.isAudioBook,
+  isNew: selection.isNew,
+  fromDateTime: selection.fromDateTime,
+  toDateTime: selection.toDateTime,
+  hidden: selection.hidden,
+);
 
 enum _HiddenFilter { all, onlyVisible, onlyHidden }
 
@@ -52,6 +78,10 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
   static const _weekdayAbbr = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
   bool _dragging = false;
+
+  /// Blocks a second click on the adopt-cover button: two parallel writes would
+  /// report a 409 although the cover was saved.
+  bool _adoptingCover = false;
   List<ViewEntry>? _localChildren;
   _HiddenFilter _hiddenFilter = _HiddenFilter.all;
 
@@ -572,7 +602,8 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
   Widget _tinyIconToggleButton({
     required IconData icon,
     required bool active,
-    required VoidCallback onPressed,
+    required VoidCallback? onPressed,
+    String? tooltip,
   }) {
     final iconColor = active ? Colors.red.shade700 : Colors.grey.shade700;
     final bgColor = active
@@ -583,6 +614,7 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
       height: 22,
       child: IconButton(
         onPressed: onPressed,
+        tooltip: tooltip,
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 26, height: 22),
         visualDensity: VisualDensity.compact,
@@ -638,6 +670,9 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
   }
 
   Widget _buildHiddenColumn(MediaBase doc) {
+    final l10n = SharedL10n.of(context);
+    final hasCover =
+        doc.resolveCoverImageAttachmentId(_allDocuments) != null;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -647,7 +682,14 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
           onPressed: () => _toggleHidden(doc),
         ),
         const SizedBox(height: 4),
-        const SizedBox(width: 26, height: 22),
+        _tinyIconToggleButton(
+          icon: Icons.add_photo_alternate,
+          active: false,
+          tooltip: hasCover
+              ? l10n.folderDetailAdoptCoverTooltip
+              : l10n.folderDetailAdoptCoverNone,
+          onPressed: hasCover ? () => _adoptChildCover(doc) : null,
+        ),
       ],
     );
   }
@@ -722,6 +764,57 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
         );
       }
     }
+  }
+
+  /// Copies the cover shown in [child]'s row to this folder. Asks first if the
+  /// folder already has its own cover, because there is no undo.
+  Future<void> _adoptChildCover(MediaBase child) async {
+    if (_adoptingCover) return;
+    final l10n = SharedL10n.of(context);
+    if (widget.folder.hasCoverImage) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.folderDetailAdoptCoverReplaceTitle),
+          content: Text(l10n.folderDetailAdoptCoverReplaceText(child.name)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(l10n.commonCancel),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l10n.folderDetailAdoptCoverReplaceAction),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    String message;
+    _adoptingCover = true;
+    try {
+      final result = await adoptChildCover(
+        db: di<DartCouchDb>(),
+        folderId: widget.folder.id!,
+        child: child,
+        allDocuments: _allDocuments,
+      );
+      message = switch (result) {
+        AdoptCoverResult.saved => l10n.folderDetailAdoptCoverDone(child.name),
+        AdoptCoverResult.noCover => l10n.folderDetailAdoptCoverNone,
+        AdoptCoverResult.unsupported => l10n.headerImageUnsupported,
+      };
+    } catch (e) {
+      message = l10n.headerImageSaveError(e.toString());
+    } finally {
+      _adoptingCover = false;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// The currently selected children as live docs (stale/removed ids dropped).
@@ -839,35 +932,17 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
       );
       if (selection == null || !mounted) return;
       if (selection.mode == 'each_folder') {
-        await _importFoldersAsItems(
-          droppedFolders,
-          fromDateTime: selection.fromDateTime,
-          toDateTime: selection.toDateTime,
-          isAudioBook: selection.isAudioBook,
-          isNew: selection.isNew,
-          hidden: selection.hidden,
-        );
+        await _importFoldersAsItems(droppedFolders, selection: selection);
       } else if (selection.mode == 'single') {
         final name = await _showNameDialog(droppedFolders.first.name);
         if (name == null || !mounted) return;
         await _importAsSingle(
           allFiles,
           nameFromDialog: name,
-          fromDateTime: selection.fromDateTime,
-          toDateTime: selection.toDateTime,
-          isAudioBook: selection.isAudioBook,
-          isNew: selection.isNew,
-          hidden: selection.hidden,
+          selection: selection,
         );
       } else {
-        await _importAsEach(
-          allFiles,
-          fromDateTime: selection.fromDateTime,
-          toDateTime: selection.toDateTime,
-          isAudioBook: selection.isAudioBook,
-          isNew: selection.isNew,
-          hidden: selection.hidden,
-        );
+        await _importAsEach(allFiles, selection: selection);
       }
       return;
     }
@@ -885,10 +960,7 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
       await _importAsSingle(
         allFiles,
         nameFromDialog: folderSuggestedName,
-        fromDateTime: selection.fromDateTime,
-        toDateTime: selection.toDateTime,
-        isAudioBook: selection.isAudioBook,
-        isNew: selection.isNew,
+        selection: selection,
       );
     } else {
       final selection = await _showImportModeDialog(allFiles.length);
@@ -899,98 +971,71 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
         await _importAsSingle(
           allFiles,
           nameFromDialog: name,
-          fromDateTime: selection.fromDateTime,
-          toDateTime: selection.toDateTime,
-          isAudioBook: selection.isAudioBook,
-          isNew: selection.isNew,
-          hidden: selection.hidden,
+          selection: selection,
         );
       } else {
-        await _importAsEach(
-          allFiles,
-          fromDateTime: selection.fromDateTime,
-          toDateTime: selection.toDateTime,
-          isAudioBook: selection.isAudioBook,
-          isNew: selection.isNew,
-          hidden: selection.hidden,
-        );
+        await _importAsEach(allFiles, selection: selection);
       }
     }
+  }
+
+  /// A job that creates a new item in this folder. [nameFor] gets the stored
+  /// tracks, so that the name can come from their metadata.
+  ImportJob _newItemJob(
+    List<XFile> files, {
+    required String tentativeName,
+    required String Function(List<MediaAttachment> media) nameFor,
+    required int sortHint,
+    required ImportModeSelection selection,
+  }) {
+    final db = di<DartCouchDb>();
+    final item = buildImportItem(
+      id: const Uuid().v4(),
+      name: tentativeName,
+      parent: widget.folder.id,
+      sortHint: sortHint,
+      selection: selection,
+    );
+    return ImportJob(
+      itemId: item.id!,
+      paths: [for (final file in files) file.path],
+      commit: (media) async {
+        await db.put(item.copyWith(name: nameFor(media), media: media));
+      },
+    );
   }
 
   Future<void> _importAsSingle(
     List<XFile> files, {
     required String? nameFromDialog,
-    String? fromDateTime,
-    String? toDateTime,
-    bool isAudioBook = false,
-    bool isNew = true,
-    bool hidden = false,
+    required ImportModeSelection selection,
   }) async {
-    final tentativeName = nameFromDialog ?? _stemName(files.first.path);
-
-    final newItem = MediaItem(
-      name: tentativeName,
-      parent: widget.folder.id,
+    var finalName = nameFromDialog ?? _stemName(files.first.path);
+    final job = _newItemJob(
+      files,
+      tentativeName: finalName,
+      // For single-file drop: prefer metadata title as item name;
+      // title is always non-null (falls back to fileName in the model)
+      nameFor: (media) => finalName = nameFromDialog ?? media.first.title,
       sortHint: _nextSortHint(),
-      media: [],
-      repeat: false,
-      shuffle: false,
-      showTrackCoverRatherThanItemCover: false,
-      isAudioBook: isAudioBook,
-      isNew: isNew,
-      fromDateTime: fromDateTime,
-      toDateTime: toDateTime,
-      hidden: hidden,
-    );
-    final postResult = await di<DartCouchDb>().post(newItem);
-    if (!mounted) return;
-    final newId = postResult.id;
-    final newRev = postResult.rev;
-    if (newId == null || newRev == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(SharedL10n.of(context).folderDetailErrorCreatingItem),
-        ),
-      );
-      return;
-    }
-
-    final result = await importAudioFilesToDocument(
-      context: context,
-      files: files,
-      docId: newId,
-      docRev: newRev,
-    );
-    if (result == null || !mounted) return;
-
-    if (result.attachments.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            SharedL10n.of(context).folderDetailNoValidAudioImported,
-          ),
-        ),
-      );
-      return;
-    }
-
-    // For single-file drop: prefer metadata title as item name;
-    // title is always non-null (falls back to fileName in the model)
-    final finalName = nameFromDialog ?? result.attachments.first.title;
-
-    // Fetch fresh doc so the _attachments map includes all saved attachments
-    final freshDoc = await di<DartCouchDb>().get(newId) as MediaItem?;
-    if (freshDoc == null) return;
-    await di<DartCouchDb>().put(
-      freshDoc.copyWith(name: finalName, media: result.attachments),
+      selection: selection,
     );
 
-    if (!mounted) return;
+    final result = await runImportWithDialog(context, [job]);
+    if (result == null || result.cancelled || !mounted) return;
+    // Already reported; the files themselves may be fine.
+    if (result.committedItems == 0 && result.hasStorageError) return;
+
+    final l10n = SharedL10n.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Created "$finalName" with ${result.attachments.length} file(s)',
+          result.committedItems == 0
+              ? l10n.folderDetailNoValidAudioImported
+              : l10n.folderDetailCreatedItemSnack(
+                  finalName,
+                  result.importedFiles,
+                ),
         ),
       ),
     );
@@ -998,82 +1043,29 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
 
   Future<void> _importAsEach(
     List<XFile> files, {
-    String? fromDateTime,
-    String? toDateTime,
-    bool isAudioBook = false,
-    bool isNew = true,
-    bool hidden = false,
+    required ImportModeSelection selection,
   }) async {
-    int sortHint = _nextSortHint();
-    int successCount = 0;
+    final sortHint = _nextSortHint();
+    final jobs = [
+      for (final (i, file) in files.indexed)
+        _newItemJob(
+          [file],
+          tentativeName: _stemName(file.path),
+          // title is always non-null (falls back to fileName in the model)
+          nameFor: (media) => media.first.title,
+          sortHint: sortHint + i,
+          selection: selection,
+        ),
+    ];
 
-    final progress = ImportProgressDialog(
-      context: context,
-      totalFiles: files.length,
-    );
-    progress.show();
-
-    for (final file in files) {
-      final stem = _stemName(file.path);
-      final newItem = MediaItem(
-        name: stem,
-        parent: widget.folder.id,
-        sortHint: sortHint,
-        media: [],
-        repeat: false,
-        shuffle: false,
-        showTrackCoverRatherThanItemCover: false,
-        isAudioBook: isAudioBook,
-        isNew: isNew,
-        fromDateTime: fromDateTime,
-        toDateTime: toDateTime,
-        hidden: hidden,
-      );
-      final postResult = await di<DartCouchDb>().post(newItem);
-      if (!mounted) {
-        progress.close();
-        return;
-      }
-      final newId = postResult.id;
-      final newRev = postResult.rev;
-      if (newId == null || newRev == null) {
-        sortHint++;
-        continue;
-      }
-
-      // Wrap single file in a list for the shared utility
-      final result = await importAudioFilesToDocument(
-        context: context,
-        files: [file],
-        docId: newId,
-        docRev: newRev,
-        progress: progress,
-      );
-      if (result == null || !mounted) {
-        progress.close();
-        return;
-      }
-
-      if (result.attachments.isNotEmpty) {
-        // title is always non-null (falls back to fileName in the model)
-        final finalName = result.attachments.first.title;
-        final freshDoc = await di<DartCouchDb>().get(newId) as MediaItem?;
-        if (freshDoc != null) {
-          await di<DartCouchDb>().put(
-            freshDoc.copyWith(name: finalName, media: result.attachments),
-          );
-          successCount++;
-        }
-      }
-      sortHint++;
-    }
-
-    progress.close();
-    if (!mounted) return;
+    final result = await runImportWithDialog(context, jobs);
+    if (result == null || result.cancelled || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          SharedL10n.of(context).folderDetailImportedItems(successCount),
+          SharedL10n.of(
+            context,
+          ).folderDetailImportedItems(result.committedItems),
         ),
       ),
     );
@@ -1081,79 +1073,28 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
 
   Future<void> _importFoldersAsItems(
     List<({String name, List<XFile> files})> folders, {
-    String? fromDateTime,
-    String? toDateTime,
-    bool isAudioBook = false,
-    bool isNew = true,
-    bool hidden = false,
+    required ImportModeSelection selection,
   }) async {
-    int sortHint = _nextSortHint();
-    int successCount = 0;
+    final sortHint = _nextSortHint();
+    final jobs = [
+      for (final (i, folder) in folders.indexed)
+        _newItemJob(
+          folder.files,
+          tentativeName: folder.name,
+          nameFor: (_) => folder.name,
+          sortHint: sortHint + i,
+          selection: selection,
+        ),
+    ];
 
-    final totalFiles = folders.fold<int>(0, (sum, f) => sum + f.files.length);
-    final progress = ImportProgressDialog(
-      context: context,
-      totalFiles: totalFiles,
-    );
-    progress.show();
-
-    for (final folder in folders) {
-      final newItem = MediaItem(
-        name: folder.name,
-        parent: widget.folder.id,
-        sortHint: sortHint,
-        media: [],
-        repeat: false,
-        shuffle: false,
-        showTrackCoverRatherThanItemCover: false,
-        isAudioBook: isAudioBook,
-        isNew: isNew,
-        fromDateTime: fromDateTime,
-        toDateTime: toDateTime,
-        hidden: hidden,
-      );
-      final postResult = await di<DartCouchDb>().post(newItem);
-      if (!mounted) {
-        progress.close();
-        return;
-      }
-      final newId = postResult.id;
-      final newRev = postResult.rev;
-      if (newId == null || newRev == null) {
-        sortHint++;
-        continue;
-      }
-
-      final result = await importAudioFilesToDocument(
-        context: context,
-        files: folder.files,
-        docId: newId,
-        docRev: newRev,
-        progress: progress,
-      );
-      if (result == null || !mounted) {
-        progress.close();
-        return;
-      }
-
-      if (result.attachments.isNotEmpty) {
-        final freshDoc = await di<DartCouchDb>().get(newId) as MediaItem?;
-        if (freshDoc != null) {
-          await di<DartCouchDb>().put(
-            freshDoc.copyWith(name: folder.name, media: result.attachments),
-          );
-          successCount++;
-        }
-      }
-      sortHint++;
-    }
-
-    progress.close();
-    if (!mounted) return;
+    final result = await runImportWithDialog(context, jobs);
+    if (result == null || result.cancelled || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          SharedL10n.of(context).folderDetailImportedFolders(successCount),
+          SharedL10n.of(
+            context,
+          ).folderDetailImportedFolders(result.committedItems),
         ),
       ),
     );
@@ -1261,6 +1202,9 @@ class _MediaFolderDetailState extends State<MediaFolderDetail> {
           ),
         Expanded(
           child: DropTarget(
+            // Not while another page covers this one: desktop_drop would deliver
+            // its drops here as well.
+            enable: ModalRoute.isCurrentOf(context) ?? true,
             onDragEntered: (_) => setState(() => _dragging = true),
             onDragExited: (_) => setState(() => _dragging = false),
             onDragDone: (details) async {

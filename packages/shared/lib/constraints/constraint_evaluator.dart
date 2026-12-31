@@ -4,6 +4,7 @@ import '../l10n/shared_l10n.dart';
 import '../models/datatypes.dart';
 import 'hearing_constraint.dart';
 import 'hearing_stats.dart';
+import 'holiday_calendar.dart';
 
 // ── Result types ──────────────────────────────────────────────────────────────
 
@@ -46,7 +47,12 @@ typedef StatsLookup = HearingStats? Function(String itemId);
 /// Purely synchronous constraint evaluator. All data is provided by the caller;
 /// no I/O is performed.
 class ConstraintEvaluator {
-  const ConstraintEvaluator();
+  /// Used by `DayOfWeek` nodes with `includeHolidays`. `null` or empty means
+  /// no holidays are known, so only the weekdays count — never "allowed",
+  /// which would hand out the holiday budget every day.
+  final HolidayCalendar? holidayCalendar;
+
+  const ConstraintEvaluator({this.holidayCalendar});
 
   /// Evaluate a single [constraint] node for [itemId].
   ///
@@ -265,15 +271,20 @@ class ConstraintEvaluator {
     Map<String, HearingStats> allStats,
     List<String> folderChildIds,
     DateTime now,
-    SharedL10n? loc,
-  ) {
+    SharedL10n? loc, {
+    String? runningItemId,
+  }) {
     if (constraint is LogicalAndConstraint) {
-      return _evalAnd(constraint, stats, allStats, folderChildIds, now, loc);
+      return _evalAnd(constraint, stats, allStats, folderChildIds, now, loc,
+          runningItemId);
     }
     if (constraint is LogicalOrConstraint) {
-      return _evalOr(constraint, stats, allStats, folderChildIds, now, loc);
+      return _evalOr(constraint, stats, allStats, folderChildIds, now, loc,
+          runningItemId);
     }
     if (constraint is LogicalNotConstraint) {
+      // Without [runningItemId]: below NOT, leaving a title out of a count
+      // would block more, not less.
       return _evalNot(constraint, stats, allStats, folderChildIds, now, loc);
     }
     if (constraint is PlayCountConstraint) {
@@ -283,7 +294,8 @@ class ConstraintEvaluator {
       return _evalPlayDuration(constraint, stats, now, loc);
     }
     if (constraint is FolderItemCountConstraint) {
-      return _evalFolderItemCount(constraint, allStats, folderChildIds, now, loc);
+      return _evalFolderItemCount(
+          constraint, allStats, folderChildIds, now, loc, runningItemId);
     }
     if (constraint is TimeOfDayConstraint) {
       return _evalTimeOfDay(constraint, now, loc);
@@ -307,10 +319,12 @@ class ConstraintEvaluator {
     List<String> folderChildIds,
     DateTime now,
     SharedL10n? loc,
+    String? runningItemId,
   ) {
     EvaluationResult worst = EvaluationResult.allowed;
     for (final node in c.nodes) {
-      final r = _eval(node, stats, allStats, folderChildIds, now, loc);
+      final r = _eval(node, stats, allStats, folderChildIds, now, loc,
+          runningItemId: runningItemId);
       if (r.status.index > worst.status.index) {
         worst = r;
         if (worst.status == ConstraintStatus.blocked) return worst;
@@ -326,6 +340,7 @@ class ConstraintEvaluator {
     List<String> folderChildIds,
     DateTime now,
     SharedL10n? loc,
+    String? runningItemId,
   ) {
     if (c.nodes.isEmpty) return EvaluationResult.allowed;
     EvaluationResult best = EvaluationResult(
@@ -333,7 +348,8 @@ class ConstraintEvaluator {
       humanReadableReason: loc?.reasonNoAccess,
     );
     for (final node in c.nodes) {
-      final r = _eval(node, stats, allStats, folderChildIds, now, loc);
+      final r = _eval(node, stats, allStats, folderChildIds, now, loc,
+          runningItemId: runningItemId);
       if (r.status.index < best.status.index) {
         best = r;
         if (best.status == ConstraintStatus.allowed) return best;
@@ -444,9 +460,11 @@ class ConstraintEvaluator {
     List<String> folderChildIds,
     DateTime now,
     SharedL10n? loc,
+    String? runningItemId,
   ) {
     int startedCount = 0;
     for (final childId in folderChildIds) {
+      if (childId == runningItemId) continue;
       final childStats = allStats[childId];
       if (childStats == null) continue;
       if (_eventsInWindow(childStats.playEvents, c.window, now).isNotEmpty) {
@@ -502,7 +520,8 @@ class ConstraintEvaluator {
     DateTime now,
     SharedL10n? loc,
   ) {
-    if (c.allowedDays.contains(now.weekday)) {
+    if (c.allowedDays.contains(now.weekday) ||
+        (c.includeHolidays && (holidayCalendar?.isHoliday(now) ?? false))) {
       return EvaluationResult.allowed;
     }
     return EvaluationResult(
@@ -552,11 +571,17 @@ class ConstraintEvaluator {
   ///
   /// Only [PlayDurationConstraint] and [TimeOfDayConstraint] produce a
   /// non-null result. Logical operators aggregate their children.
+  ///
+  /// [runningItemId] is the item being played right now. Its start was already
+  /// allowed, so a [FolderItemCountConstraint] does not count it against it:
+  /// else the title that took the last slot would be cut off at once. Leave it
+  /// out when asking whether something may be started.
   int? remainingAllowance({
     required HearingConstraint constraint,
     required HearingStats? stats,
     Map<String, HearingStats> allStats = const {},
     List<String> folderChildIds = const [],
+    String? runningItemId,
     DateTime? now,
   }) {
     return _allowance(
@@ -565,6 +590,7 @@ class ConstraintEvaluator {
       allStats,
       folderChildIds,
       now ?? DateTime.now(),
+      runningItemId,
     );
   }
 
@@ -599,6 +625,7 @@ class ConstraintEvaluator {
     required Map<String, MediaBase> allDocuments,
     Map<String, HearingStats?> allStats = const {},
     StatsLookup? statsLookup,
+    String? runningItemId,
     DateTime? now,
   }) {
     final t = now ?? DateTime.now();
@@ -613,6 +640,7 @@ class ConstraintEvaluator {
           allDocuments: allDocuments,
           lookup: lookup,
           now: t,
+          runningItemId: runningItemId,
         );
       }
       current = current.parent != null ? allDocuments[current.parent] : null;
@@ -643,6 +671,7 @@ class ConstraintEvaluator {
     required Map<String, MediaBase> allDocuments,
     required StatsLookup lookup,
     required DateTime now,
+    String? runningItemId,
   }) {
     final children = _descendantIds(holder.id!, allDocuments);
     final childStats = <String, HearingStats>{};
@@ -656,6 +685,7 @@ class ConstraintEvaluator {
       childStats,
       children,
       now,
+      runningItemId,
     );
   }
 
@@ -805,6 +835,7 @@ class ConstraintEvaluator {
     StatsLookup? statsLookup,
     HearingConstraint? globalConstraint,
     HearingStats? globalStats,
+    String? runningItemId,
     DateTime? now,
   }) {
     final t = now ?? DateTime.now();
@@ -813,6 +844,7 @@ class ConstraintEvaluator {
       allDocuments: allDocuments,
       allStats: allStats,
       statsLookup: statsLookup,
+      runningItemId: runningItemId,
       now: t,
     );
     final globalMs = globalConstraint == null
@@ -820,6 +852,7 @@ class ConstraintEvaluator {
         : remainingAllowance(
             constraint: globalConstraint,
             stats: globalStats,
+            runningItemId: runningItemId,
             now: t,
           );
     return combineRemainingMs(perItemMs, globalMs);
@@ -895,12 +928,15 @@ class ConstraintEvaluator {
     Map<String, HearingStats> allStats,
     List<String> folderChildIds,
     DateTime now,
+    String? runningItemId,
   ) {
     if (constraint is LogicalAndConstraint) {
-      return _allowanceAnd(constraint, stats, allStats, folderChildIds, now);
+      return _allowanceAnd(
+          constraint, stats, allStats, folderChildIds, now, runningItemId);
     }
     if (constraint is LogicalOrConstraint) {
-      return _allowanceOr(constraint, stats, allStats, folderChildIds, now);
+      return _allowanceOr(
+          constraint, stats, allStats, folderChildIds, now, runningItemId);
     }
     if (constraint is LogicalNotConstraint) {
       // NOT inverts pass/block semantics — remaining allowance is not
@@ -923,6 +959,7 @@ class ConstraintEvaluator {
     Map<String, HearingStats> allStats,
     List<String> folderChildIds,
     DateTime now,
+    String? runningItemId,
   ) {
     // If any child is blocked (e.g. DayOfWeek, DateRange), the whole AND is
     // blocked → return 0. Without this, non-time-based blocked constraints
@@ -930,9 +967,11 @@ class ConstraintEvaluator {
     // unlimited time even when it is gated off.
     int? min;
     for (final node in c.nodes) {
-      final evalResult = _eval(node, stats, allStats, folderChildIds, now, null);
+      final evalResult = _eval(node, stats, allStats, folderChildIds, now, null,
+          runningItemId: runningItemId);
       if (evalResult.status == ConstraintStatus.blocked) return 0;
-      final a = _allowance(node, stats, allStats, folderChildIds, now);
+      final a = _allowance(
+          node, stats, allStats, folderChildIds, now, runningItemId);
       if (a != null) {
         min = min == null ? a : (a < min ? a : min);
       }
@@ -946,20 +985,24 @@ class ConstraintEvaluator {
     Map<String, HearingStats> allStats,
     List<String> folderChildIds,
     DateTime now,
+    String? runningItemId,
   ) {
     // Only passing branches contribute — a blocked branch does not extend the
     // allowance. E.g. OR(AND(Mon-Fri, 1min), AND(Sat-Sun, 3min)) on Monday
     // must give 1 min, not 3 min from the already-blocked weekend branch.
+    // A passing branch without a time limit lifts the limit of the whole OR:
+    // e.g. OR(Monday, 10 min) does not limit the time on a Monday.
     int? max;
     bool anyPassing = false;
     for (final node in c.nodes) {
-      final evalResult = _eval(node, stats, allStats, folderChildIds, now, null);
+      final evalResult = _eval(node, stats, allStats, folderChildIds, now, null,
+          runningItemId: runningItemId);
       if (evalResult.status == ConstraintStatus.blocked) continue;
       anyPassing = true;
-      final a = _allowance(node, stats, allStats, folderChildIds, now);
-      if (a != null) {
-        max = max == null ? a : (a > max ? a : max);
-      }
+      final a = _allowance(
+          node, stats, allStats, folderChildIds, now, runningItemId);
+      if (a == null) return null;
+      max = max == null ? a : (a > max ? a : max);
     }
     // All branches blocked → OR itself is blocked.
     if (!anyPassing) return 0;

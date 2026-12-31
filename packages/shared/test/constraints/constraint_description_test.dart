@@ -200,4 +200,25 @@ void main() {
       expect(en.describe(c), 'Only Mon–Fri and Only 08:00–20:00');
     });
   });
+
+  group('DayOfWeekConstraint with holidays', () {
+    const cases = [
+      (<int>[], 'Nur Ferien & Feiertage', 'Holidays only'),
+      ([6, 7], 'Nur am Wochenende, Ferien & Feiertage', null),
+      ([1, 2, 3, 4, 5], 'Nur Mo–Fr, Ferien & Feiertage', null),
+      ([1, 3], 'Nur Mo, Mi, Ferien & Feiertage', null),
+    ];
+
+    test('de and en', () async {
+      final en = ConstraintDescriptionGenerator(
+        await SharedL10n.delegate.load(const Locale('en')),
+      );
+      for (final (days, german, english) in cases) {
+        final c = DayOfWeekConstraint(allowedDays: days, includeHolidays: true);
+        expect(gen.describe(c), german);
+        final base = en.describe(DayOfWeekConstraint(allowedDays: days));
+        expect(en.describe(c), english ?? '$base, holidays');
+      }
+    });
+  });
 }

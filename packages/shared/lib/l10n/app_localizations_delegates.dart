@@ -1,3 +1,4 @@
+import 'package:dart_couch_widgets/dart_couch_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'shared_l10n.dart';
@@ -19,5 +20,6 @@ import 'shared_l10n.dart';
 const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates =
     <LocalizationsDelegate<dynamic>>[
       SharedL10n.delegate,
+      DartCouchWidgetsLocalizations.delegate,
       ...GlobalMaterialLocalizations.delegates,
     ];

@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared/constraints/constraint_evaluator.dart';
 import 'package:shared/constraints/hearing_constraint.dart';
 import 'package:shared/constraints/hearing_stats.dart';
+import 'package:shared/constraints/holiday_calendar.dart';
 import 'package:shared/l10n/shared_l10n.dart';
 import 'package:shared/models/datatypes.dart';
 
@@ -42,7 +43,6 @@ EvaluationResult _run(
 final _monday = DateTime(2026, 3, 2, 10, 0); // 2026-03-02 is a Monday, 10:00
 final _tuesday = DateTime(2026, 3, 3, 10, 0);
 final _saturday = DateTime(2026, 3, 7, 10, 0);
-final _sunday = DateTime(2026, 3, 8, 10, 0);
 
 // ── PlayCountConstraint ───────────────────────────────────────────────────────
 
@@ -417,6 +417,249 @@ void main() {
           folderChildIds: ['child-1', 'child-2'],
           now: _monday);
       expect(result.status, ConstraintStatus.warning); // 1 of 2 used
+    });
+  });
+
+  group('running title and FolderItemCountConstraint', () {
+    const day = TimeWindow(type: TimeWindowType.perDay);
+    const one = FolderItemCountConstraint(maxItems: 1, window: day);
+    const two = FolderItemCountConstraint(maxItems: 2, window: day);
+    const time = PlayDurationConstraint(maxMinutes: 600, window: day);
+    const rest = 600 * 60000;
+    const children = ['a', 'b', 'c'];
+
+    Map<String, HearingStats> started(List<String> ids) => {
+      for (final id in ids) id: _stats(id, [_event('2026-03-02T09:00:00')]),
+    };
+
+    int? remaining(
+      HearingConstraint constraint,
+      List<String> ids, {
+      String? running,
+    }) => _eval.remainingAllowance(
+      constraint: constraint,
+      stats: null,
+      allStats: started(ids),
+      folderChildIds: children,
+      runningItemId: running,
+      now: _monday,
+    );
+
+    const and = LogicalAndConstraint(nodes: [one, time]);
+
+    test('AND does not cut off the title that took the last slot', () {
+      expect(remaining(and, ['a'], running: 'a'), rest);
+      expect(remaining(and, ['a']), 0);
+    });
+
+    test('max 2 does not cut off the second title', () {
+      const rule = LogicalAndConstraint(nodes: [two, time]);
+      expect(remaining(rule, ['a', 'b'], running: 'b'), rest);
+    });
+
+    test('OR of AND branches', () {
+      const rule = LogicalOrConstraint(
+        nodes: [
+          LogicalAndConstraint(nodes: [one, time]),
+          LogicalAndConstraint(
+            nodes: [
+              DayOfWeekConstraint(allowedDays: [DateTime.saturday]),
+              time,
+            ],
+          ),
+        ],
+      );
+      expect(remaining(rule, ['a'], running: 'a'), rest);
+    });
+
+    test('other titles over the limit still cut off', () {
+      expect(remaining(and, ['a', 'b'], running: 'b'), 0);
+    });
+
+    test('a third title is still blocked at start', () {
+      const rule = LogicalAndConstraint(nodes: [two, time]);
+      final result = _run(
+        rule,
+        allStats: started(['a', 'b']),
+        folderChildIds: children,
+        now: _monday,
+      );
+      expect(result.status, ConstraintStatus.blocked);
+    });
+
+    test('below NOT the running title still counts', () {
+      const rule = LogicalAndConstraint(
+        nodes: [LogicalNotConstraint(node: one), time],
+      );
+      expect(remaining(rule, ['a'], running: 'a'), rest);
+    });
+
+    test('folder rule and global rule, without touching the indicators', () {
+      MediaItem item(String id) => MediaItem(
+        id: id,
+        name: id,
+        parent: 'folder',
+        media: const [],
+        sortHint: 1,
+        repeat: false,
+        shuffle: false,
+        showTrackCoverRatherThanItemCover: false,
+        isAudioBook: false,
+        isNew: false,
+      );
+      final documents = <String, MediaBase>{
+        'folder': MediaFolder(
+          id: 'folder',
+          name: 'Folder',
+          sortHint: 1,
+          showItemNumbering: false,
+          hearingConstraint: and,
+        ),
+        'a': item('a'),
+        'b': item('b'),
+      };
+      final stats = started(['a']);
+
+      int? allowance(String? running) => _eval.effectiveRemainingAllowance(
+        item: documents['a']!,
+        allDocuments: documents,
+        allStats: stats,
+        globalConstraint: and,
+        globalStats: stats['a'],
+        runningItemId: running,
+        now: _monday,
+      );
+
+      expect(allowance('a'), rest);
+      expect(allowance(null), 0);
+      // The grid and the app bar keep showing the limit as reached.
+      expect(
+        _eval.effectiveUsedRatio(
+          item: documents['a']!,
+          allDocuments: documents,
+          allStats: stats,
+          now: _monday,
+        ),
+        1.0,
+      );
+      expect(
+        _eval.effectiveEvaluation(
+          item: documents['b']!,
+          allDocuments: documents,
+          allStats: stats,
+          now: _monday,
+        ).status,
+        ConstraintStatus.blocked,
+      );
+    });
+  });
+
+  group('OR with a branch without a time limit', () {
+    const day = TimeWindow(type: TimeWindowType.perDay);
+    const tenMinutes = PlayDurationConstraint(maxMinutes: 10, window: day);
+    const monday = DayOfWeekConstraint(allowedDays: [DateTime.monday]);
+    const rule = LogicalOrConstraint(nodes: [monday, tenMinutes]);
+
+    HearingStats heard(DateTime on, int minutes) => _stats('item-1', [
+      _event(
+        on.toIso8601String().substring(0, 19),
+        durationMs: minutes * 60000,
+      ),
+    ]);
+
+    int? remaining(
+      HearingConstraint constraint, {
+      HearingStats? stats,
+      required DateTime now,
+    }) => _eval.remainingAllowance(
+      constraint: constraint,
+      stats: stats,
+      now: now,
+    );
+
+    test('Monday is unlimited, before and after the 10 minutes', () {
+      expect(remaining(rule, now: _monday), isNull);
+      expect(
+        remaining(rule, stats: heard(_monday, 4), now: _monday),
+        isNull,
+      );
+      expect(
+        remaining(rule, stats: heard(_monday, 12), now: _monday),
+        isNull,
+      );
+    });
+
+    test('on Tuesday the 10 minutes apply', () {
+      expect(
+        remaining(rule, stats: heard(_tuesday, 4), now: _tuesday),
+        6 * 60000,
+      );
+      expect(remaining(rule, stats: heard(_tuesday, 10), now: _tuesday), 0);
+    });
+
+    test('max 1 title OR 10 minutes does not limit the running title', () {
+      const titles = LogicalOrConstraint(
+        nodes: [
+          FolderItemCountConstraint(maxItems: 1, window: day),
+          tenMinutes,
+        ],
+      );
+      int? allowance(String? running) => _eval.remainingAllowance(
+        constraint: titles,
+        stats: heard(_monday, 4),
+        allStats: {'a': heard(_monday, 4)},
+        folderChildIds: const ['a', 'b'],
+        runningItemId: running,
+        now: _monday,
+      );
+
+      expect(allowance('a'), isNull);
+      expect(allowance(null), 6 * 60000);
+    });
+
+    test('a duration beside it under AND still limits', () {
+      const both = LogicalAndConstraint(
+        nodes: [
+          rule,
+          PlayDurationConstraint(maxMinutes: 30, window: day),
+        ],
+      );
+      expect(
+        remaining(both, stats: heard(_monday, 12), now: _monday),
+        18 * 60000,
+      );
+    });
+
+    test('a blocked unlimited branch does not lift the limit', () {
+      const branches = LogicalOrConstraint(
+        nodes: [
+          LogicalAndConstraint(
+            nodes: [
+              DayOfWeekConstraint(allowedDays: [1, 2, 3, 4, 5]),
+              PlayDurationConstraint(maxMinutes: 1, window: day),
+            ],
+          ),
+          LogicalAndConstraint(
+            nodes: [
+              DayOfWeekConstraint(allowedDays: [6, 7]),
+              PlayDurationConstraint(maxMinutes: 3, window: day),
+            ],
+          ),
+        ],
+      );
+      expect(remaining(branches, now: _monday), 60000);
+      expect(
+        remaining(
+          const LogicalOrConstraint(
+            nodes: [
+              DayOfWeekConstraint(allowedDays: [6]),
+              DayOfWeekConstraint(allowedDays: [7]),
+            ],
+          ),
+          now: _monday,
+        ),
+        0,
+      );
     });
   });
 
@@ -1624,6 +1867,251 @@ void main() {
         allDocuments: allDocs,
       );
       expect(holder, same(parent));
+    });
+  });
+
+  group('Holidays', () {
+    // _monday (2026-03-02) is a holiday, the following Monday is not.
+    final eval = ConstraintEvaluator(
+      holidayCalendar: HolidayCalendar(
+        entries: const [
+          HolidayEntry(name: 'x', start: '2026-03-02', end: '2026-03-02'),
+        ],
+      ),
+    );
+    final normalMonday = DateTime(2026, 3, 9, 10, 0);
+    const day = TimeWindow(type: TimeWindowType.perDay);
+    const weekendOrHoliday = DayOfWeekConstraint(
+      allowedDays: [6, 7],
+      includeHolidays: true,
+    );
+    const holidaysOnly = DayOfWeekConstraint(
+      allowedDays: [],
+      includeHolidays: true,
+    );
+    const weekdays = DayOfWeekConstraint(allowedDays: [1, 2, 3, 4, 5]);
+    const duration = LogicalOrConstraint(nodes: [
+      LogicalAndConstraint(nodes: [
+        weekdays,
+        PlayDurationConstraint(maxMinutes: 1, window: day),
+      ]),
+      LogicalAndConstraint(nodes: [
+        weekendOrHoliday,
+        PlayDurationConstraint(maxMinutes: 3, window: day),
+      ]),
+    ]);
+
+    HearingStats listened(DateTime on, int minutes) => _stats('item-1', [
+          _event(
+            '${HolidayCalendar.isoDay(on)}T09:00:00',
+            durationMs: minutes * 60000,
+          ),
+        ]);
+
+    ConstraintStatus status(
+      HearingConstraint c,
+      DateTime now, {
+      ConstraintEvaluator? evaluator,
+      HearingStats? stats,
+    }) =>
+        (evaluator ?? eval)
+            .evaluate(constraint: c, itemId: 'item-1', stats: stats, now: now)
+            .status;
+
+    test('flag on: a holiday passes like an allowed weekday', () {
+      expect(status(weekendOrHoliday, _monday), ConstraintStatus.allowed);
+      expect(status(holidaysOnly, _monday), ConstraintStatus.allowed);
+      expect(status(weekendOrHoliday, normalMonday), ConstraintStatus.blocked);
+      expect(status(holidaysOnly, normalMonday), ConstraintStatus.blocked);
+      expect(status(weekendOrHoliday, _saturday), ConstraintStatus.allowed);
+    });
+
+    test('flag off: holidays do not count', () {
+      const weekend = DayOfWeekConstraint(allowedDays: [6, 7]);
+      expect(status(weekend, _monday), ConstraintStatus.blocked);
+      expect(status(weekdays, _monday), ConstraintStatus.allowed);
+    });
+
+    test('missing or empty calendar leaves only the weekdays', () {
+      for (final evaluator in [
+        _eval,
+        ConstraintEvaluator(holidayCalendar: HolidayCalendar()),
+      ]) {
+        expect(
+          status(weekendOrHoliday, _monday, evaluator: evaluator),
+          ConstraintStatus.blocked,
+        );
+        expect(
+          status(weekendOrHoliday, _saturday, evaluator: evaluator),
+          ConstraintStatus.allowed,
+        );
+        expect(
+          status(const LogicalNotConstraint(node: holidaysOnly), _monday,
+              evaluator: evaluator),
+          ConstraintStatus.allowed,
+        );
+      }
+    });
+
+    test('OR of weekday and holiday budgets', () {
+      // used minutes, day, status, remaining minutes, used ratio.
+      // No ratio for the normal Monday: the OR ratio also counts gated-off
+      // branches, a known flaw that is not part of this feature.
+      final rows = [
+        (0, _monday, ConstraintStatus.allowed, 3, 0.0),
+        (1, _monday, ConstraintStatus.allowed, 2, 1 / 3),
+        (3, _monday, ConstraintStatus.blocked, 0, 1.0),
+        (1, normalMonday, ConstraintStatus.blocked, 0, null),
+      ];
+      for (final (used, now, expected, remaining, ratio) in rows) {
+        final stats = used == 0 ? null : listened(now, used);
+        final reason = '$used min on $now';
+        expect(status(duration, now, stats: stats), expected, reason: reason);
+        expect(
+          eval.remainingAllowance(constraint: duration, stats: stats, now: now),
+          remaining * 60000,
+          reason: reason,
+        );
+        if (ratio != null) {
+          expect(
+            eval.usedRatio(constraint: duration, stats: stats, now: now),
+            closeTo(ratio, 1e-9),
+            reason: reason,
+          );
+        }
+      }
+    });
+
+    test('play counts: 2x on weekdays, 3x on holidays', () {
+      const counts = LogicalOrConstraint(nodes: [
+        LogicalAndConstraint(nodes: [
+          weekdays,
+          PlayCountConstraint(maxCount: 2, window: day),
+        ]),
+        LogicalAndConstraint(nodes: [
+          weekendOrHoliday,
+          PlayCountConstraint(maxCount: 3, window: day),
+        ]),
+      ]);
+      HearingStats twice(DateTime on) => _stats('item-1', [
+            _event('${HolidayCalendar.isoDay(on)}T08:00:00'),
+            _event('${HolidayCalendar.isoDay(on)}T09:00:00'),
+          ]);
+      expect(status(counts, _monday, stats: twice(_monday)),
+          isNot(ConstraintStatus.blocked));
+      expect(status(counts, normalMonday, stats: twice(normalMonday)),
+          ConstraintStatus.blocked);
+    });
+
+    test('NOT expresses "less on holidays"', () {
+      const notOnHolidays = LogicalAndConstraint(nodes: [
+        weekdays,
+        LogicalNotConstraint(node: holidaysOnly),
+      ]);
+      expect(status(notOnHolidays, _monday), ConstraintStatus.blocked);
+      expect(status(notOnHolidays, normalMonday), ConstraintStatus.allowed);
+
+      const workingDays = LogicalNotConstraint(node: weekendOrHoliday);
+      expect(status(workingDays, _monday), ConstraintStatus.blocked);
+      expect(status(workingDays, _saturday), ConstraintStatus.blocked);
+      expect(status(workingDays, normalMonday), ConstraintStatus.allowed);
+    });
+
+    test('calendar reaches the ancestor and global paths', () {
+      const rule = LogicalAndConstraint(nodes: [
+        holidaysOnly,
+        PlayDurationConstraint(maxMinutes: 3, window: day),
+      ]);
+      final folder = MediaFolder(
+        id: 'folder',
+        name: 'f',
+        sortHint: 0,
+        showItemNumbering: false,
+        hearingConstraint: rule,
+      );
+      final item = MediaItem(
+        id: 'item-1',
+        name: 'i',
+        sortHint: 0,
+        parent: 'folder',
+        media: const [],
+        repeat: false,
+        shuffle: false,
+        showTrackCoverRatherThanItemCover: false,
+        isAudioBook: false,
+        isNew: false,
+      );
+      final docs = <String, MediaBase>{'folder': folder, 'item-1': item};
+
+      expect(
+        eval
+            .evaluateWithAncestors(
+              item: item,
+              allDocuments: docs,
+              statsLookup: (_) => null,
+              now: _monday,
+            )
+            .status,
+        ConstraintStatus.allowed,
+      );
+      expect(
+        eval.remainingAllowanceWithAncestors(
+          item: item,
+          allDocuments: docs,
+          statsLookup: (_) => null,
+          now: _monday,
+        ),
+        180000,
+      );
+
+      // Global rule only: no per-item constraint.
+      final free = MediaItem(
+        id: 'item-2',
+        name: 'j',
+        sortHint: 0,
+        media: const [],
+        repeat: false,
+        shuffle: false,
+        showTrackCoverRatherThanItemCover: false,
+        isAudioBook: false,
+        isNew: false,
+      );
+      expect(
+        eval
+            .effectiveEvaluation(
+              item: free,
+              allDocuments: {'item-2': free},
+              statsLookup: (_) => null,
+              globalConstraint: rule,
+              globalStats: null,
+              now: _monday,
+            )
+            .status,
+        ConstraintStatus.allowed,
+      );
+      expect(
+        eval.effectiveRemainingAllowance(
+          item: free,
+          allDocuments: {'item-2': free},
+          statsLookup: (_) => null,
+          globalConstraint: rule,
+          globalStats: null,
+          now: _monday,
+        ),
+        180000,
+      );
+    });
+
+    test('JSON: missing key is false, true round-trips', () {
+      final old = HearingConstraintMapper.fromMap({
+        '!constraint_type': 'day_of_week',
+        'allowed_days': [6, 7],
+      }) as DayOfWeekConstraint;
+      expect(old.includeHolidays, isFalse);
+
+      final map = weekendOrHoliday.toMap();
+      expect(map['include_holidays'], isTrue);
+      expect(HearingConstraintMapper.fromMap(map), weekendOrHoliday);
     });
   });
 }

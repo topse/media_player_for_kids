@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:dart_couch_widgets/dart_couch.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,44 +11,9 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:pasteboard/pasteboard.dart';
 
 import 'constraint_editor.dart';
+import 'cover_image.dart';
 import 'media_folder_dialog.dart';
 import 'media_item_dialog.dart';
-
-/// Content type of [bytes] by magic number, for the formats a cover may be
-/// stored in as-is. `null` for anything else (e.g. BMP).
-String? _sniffImageContentType(Uint8List bytes) {
-  bool startsWith(List<int> sig, [int offset = 0]) {
-    if (bytes.length < offset + sig.length) return false;
-    for (var i = 0; i < sig.length; i++) {
-      if (bytes[offset + i] != sig[i]) return false;
-    }
-    return true;
-  }
-
-  if (startsWith(const [0x89, 0x50, 0x4E, 0x47])) return 'image/png';
-  if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
-  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif'; // GIF8
-  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) && // RIFF....WEBP
-      startsWith(const [0x57, 0x45, 0x42, 0x50], 8)) {
-    return 'image/webp';
-  }
-  return null;
-}
-
-/// Re-encodes any image Flutter can decode (notably the BMP that `pasteboard`
-/// returns on Windows) as PNG. Returns `null` if [bytes] is not an image.
-Future<Uint8List?> _toPng(Uint8List bytes) async {
-  try {
-    final codec = await ui.instantiateImageCodec(bytes);
-    final frame = await codec.getNextFrame();
-    final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-    frame.image.dispose();
-    codec.dispose();
-    return data?.buffer.asUint8List();
-  } catch (_) {
-    return null;
-  }
-}
 
 class MediaBaseHeader extends StatefulWidget {
   final MediaBase media;
@@ -186,9 +150,10 @@ class _MediaBaseHeaderState extends State<MediaBaseHeader> {
     });
   }
 
-  /// The only path that writes the cover attachment. Callers must go through
-  /// [_saveCoverImage], which guarantees [bytes] is a displayable image whose
-  /// [contentType] matches its content.
+  /// Writes the cover attachment of [MediaBaseHeader.media]. Callers must go
+  /// through [_saveCoverImage], which guarantees [bytes] is a displayable image
+  /// whose [contentType] matches its content. The only other writer of covers is
+  /// [adoptChildCover], which applies the same check.
   Future<void> _saveImageHelper(Uint8List bytes, String contentType) async {
     await di<DartCouchDb>().saveAttachment(
       widget.media.id!,
@@ -203,25 +168,16 @@ class _MediaBaseHeaderState extends State<MediaBaseHeader> {
   }
 
   /// Validates and stores [bytes] as the cover image (clipboard, drag & drop,
-  /// file picker). PNG/JPEG/GIF/WebP are stored as-is; anything else Flutter
-  /// can decode (e.g. BMP) is re-encoded as PNG. The content type is always
-  /// derived from the bytes, never from a file name. Non-images are rejected
+  /// file picker), see [normalizeCoverImage]. Non-images are rejected
   /// with a message and nothing is written — a cover the player cannot
   /// display must never reach the database. Write errors are shown, not
   /// swallowed.
   Future<void> _saveCoverImage(Uint8List? bytes) async {
     try {
-      if (bytes != null && bytes.isNotEmpty) {
-        final contentType = _sniffImageContentType(bytes);
-        if (contentType != null) {
-          await _saveImageHelper(bytes, contentType);
-          return;
-        }
-        final png = await _toPng(bytes);
-        if (png != null) {
-          await _saveImageHelper(png, 'image/png');
-          return;
-        }
+      final image = await normalizeCoverImage(bytes);
+      if (image != null) {
+        await _saveImageHelper(image.bytes, image.contentType);
+        return;
       }
       _showMessage((l) => l.headerImageUnsupported);
     } catch (e) {
@@ -489,6 +445,9 @@ class _MediaBaseHeaderState extends State<MediaBaseHeader> {
                 width: 160,
                 height: 160,
                 child: DropTarget(
+                  // Not while another page covers this one: desktop_drop would deliver
+                  // its drops here as well.
+                  enable: ModalRoute.isCurrentOf(context) ?? true,
                   onDragEntered: (_) => setState(() => _dragging = true),
                   onDragExited: (_) => setState(() => _dragging = false),
                   onDragDone: (details) async {

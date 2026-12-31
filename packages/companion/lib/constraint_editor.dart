@@ -1537,26 +1537,46 @@ class _DayOfWeekEditor extends StatelessWidget {
       l10n.dayAbbrSat,
       l10n.dayAbbrSun,
     ];
-    return Wrap(
-      spacing: 4,
-      children: List.generate(7, (i) {
-        final day = i + 1;
-        final selected = constraint.allowedDays.contains(day);
-        return FilterChip(
-          label: Text(dayLabels[i]),
-          selected: selected,
-          onSelected: (on) {
-            final days = List<int>.of(constraint.allowedDays);
-            if (on) {
-              days.add(day);
-            } else {
-              days.remove(day);
-            }
-            days.sort();
-            onChanged(DayOfWeekConstraint(allowedDays: days));
-          },
-        );
-      }),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 4,
+          children: [
+            ...List.generate(7, (i) {
+              final day = i + 1;
+              final selected = constraint.allowedDays.contains(day);
+              return FilterChip(
+                label: Text(dayLabels[i]),
+                selected: selected,
+                onSelected: (on) {
+                  final days = List<int>.of(constraint.allowedDays);
+                  if (on) {
+                    days.add(day);
+                  } else {
+                    days.remove(day);
+                  }
+                  days.sort();
+                  onChanged(constraint.copyWith(allowedDays: days));
+                },
+              );
+            }),
+            FilterChip(
+              label: Text(l10n.dayHolidays),
+              selected: constraint.includeHolidays,
+              onSelected: (on) =>
+                  onChanged(constraint.copyWith(includeHolidays: on)),
+            ),
+          ],
+        ),
+        if (constraint.includeHolidays) ...[
+          const SizedBox(height: 4),
+          Text(
+            l10n.editorHolidaysHint,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ],
     );
   }
 }

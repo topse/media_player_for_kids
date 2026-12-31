@@ -80,6 +80,19 @@ class _MediaBaseIconState extends State<MediaBaseIcon> {
   /// The reference that was used to load the current [_imageData].
   CoverImageReference? _currentRef;
 
+  /// Content digest of the attachment behind [_currentRef]. A replaced cover
+  /// keeps its reference, so only the digest reveals the change. `null` for
+  /// documents not available here (track documents).
+  String? _currentDigest;
+
+  String? _digestOf(CoverImageReference? ref) {
+    if (ref == null) return null;
+    final doc = ref.documentId == widget.media.id
+        ? widget.media
+        : widget.allDocuments[ref.documentId];
+    return doc?.attachments?[ref.attachmentId]?.digest;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -93,7 +106,8 @@ class _MediaBaseIconState extends State<MediaBaseIcon> {
       widget.allDocuments,
     );
     if (newRef?.documentId != _currentRef?.documentId ||
-        newRef?.attachmentId != _currentRef?.attachmentId) {
+        newRef?.attachmentId != _currentRef?.attachmentId ||
+        _digestOf(newRef) != _currentDigest) {
       _resolveAndLoad();
     }
   }
@@ -104,6 +118,8 @@ class _MediaBaseIconState extends State<MediaBaseIcon> {
     );
     final ref = widget.media.resolveCoverImageAttachmentId(widget.allDocuments);
     _currentRef = ref;
+    final digest = _digestOf(ref);
+    _currentDigest = digest;
 
     if (ref == null) {
       if (mounted)
@@ -124,7 +140,8 @@ class _MediaBaseIconState extends State<MediaBaseIcon> {
     // Ignore stale responses if a newer load was triggered in the meantime.
     if (mounted &&
         _currentRef?.documentId == ref.documentId &&
-        _currentRef?.attachmentId == ref.attachmentId) {
+        _currentRef?.attachmentId == ref.attachmentId &&
+        _currentDigest == digest) {
       setState(() {
         _imageData = data;
         _isLoading = false;

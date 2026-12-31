@@ -165,45 +165,41 @@ class _MediaItemDetailState extends State<MediaItemDetail> {
 
     if (!mounted) return;
 
-    final result = await importAudioFilesToDocument(
-      context: context,
-      files: allFiles,
-      docId: widget.item.id!,
-      docRev: widget.item.rev!,
+    final db = di<DartCouchDb>();
+    final itemId = widget.item.id!;
+    List<MediaAttachment>? committedMedia;
+    final job = ImportJob(
+      itemId: itemId,
+      paths: [for (final file in allFiles) file.path],
+      commit: (media) async {
+        // Append to the latest document rather than writing the local list.
+        final freshDoc = await db.get(itemId) as MediaItem?;
+        if (freshDoc == null) {
+          throw StateError('Document $itemId vanished during the import');
+        }
+        final allMedia = [...freshDoc.media, ...media];
+        await db.put(freshDoc.copyWith(media: allMedia));
+        committedMedia = allMedia;
+      },
     );
 
-    if (result == null) return;
+    final result = await runImportWithDialog(context, [job]);
+    if (result == null || result.cancelled || !mounted) return;
 
-    if (result.attachments.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(SharedL10n.of(context).itemDetailNoFilesAdded)),
-        );
-      }
-      return;
+    // Assigned, not appended: a replication update may already have refreshed
+    // the list.
+    if (committedMedia != null && widget.item.id == itemId) {
+      setState(() => _mediaList = List.of(committedMedia!));
     }
 
-    setState(() {
-      _mediaList.addAll(result.attachments);
-    });
-
-    // Fetch the latest document so _attachments reflects all newly saved
-    // attachments. Without this, put() would send the stale _attachments map
-    // from widget.item, causing CouchDB to delete the new attachments.
-    final freshDoc = await di<DartCouchDb>().get(widget.item.id!) as MediaItem?;
-    if (freshDoc == null) {
-      throw StateError(
-        'Document ${widget.item.id} vanished after saving attachments',
-      );
-    }
-    await di<DartCouchDb>().put(freshDoc.copyWith(media: _mediaList));
-
-    if (!mounted) return;
+    final l10n = SharedL10n.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(SharedL10n.of(context)
-            .itemDetailAddedSnack(result.attachments.length)),
+        content: Text(
+          result.committedItems == 0
+              ? l10n.itemDetailNoFilesAdded
+              : l10n.itemDetailAddedSnack(result.importedFiles),
+        ),
       ),
     );
   }
@@ -297,6 +293,9 @@ class _MediaItemDetailState extends State<MediaItemDetail> {
         ),
         Expanded(
           child: DropTarget(
+            // Not while another page covers this one: desktop_drop would deliver
+            // its drops here as well.
+            enable: ModalRoute.isCurrentOf(context) ?? true,
             onDragEntered: (_) => setState(() => _dragging = true),
             onDragExited: (_) => setState(() => _dragging = false),
             onDragDone: (details) async {

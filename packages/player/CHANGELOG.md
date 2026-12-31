@@ -1,5 +1,22 @@
 # Changelog – Player
 
+## 2.20.0 - 2026-12-31
+- Cover wird im Querformat auch auf Handys angezeigt
+- Hörregeln berücksichtigen Ferien und Feiertage
+- Benötigt CouchDB ab Version 3.5
+- Flüssigere Bedienung während der Synchronisation
+- Synchronisationsfehler (z. B. Speicher voll) werden beim ersten Abgleich angezeigt
+- „Erneut versuchen“ nach einem Fehler beim Anmelden
+- Dialoge der Anmeldung und Synchronisation auf Deutsch
+- Gehörte Zeit geht nicht mehr verloren, wenn der Companion währenddessen das Hörprotokoll ändert
+- „Max. verschiedene Titel“ zusammen mit anderen Regeln bricht den erlaubten Titel nicht mehr ab
+- Alte Hörzeiten gehen beim Archivieren nicht mehr verloren
+- Fehlende oder beschädigte Audiodatei schließt den Player, statt endlos zu laden
+- Player schließt auch dann, wenn die Admin-Einstellungen darüber geöffnet sind
+- „Erneut versuchen“, wenn der Start nach der Profilwahl fehlschlägt
+- Eine erlaubte Oder-Regel ohne Zeitlimit bricht die Wiedergabe nicht mehr ab
+- Titel, die gar nicht abgespielt wurden, bleiben „neu“
+
 ## 2.18.2 - 2026-12-06
 - Hörbuch, das bei ausgeschaltetem Display zu Ende läuft, wird als fertig markiert und der Player beim Aufwachen geschlossen
 

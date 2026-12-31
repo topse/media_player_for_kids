@@ -1,9 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:logging/logging.dart';
 import 'package:shared/shared.dart';
 import 'package:watch_it/watch_it.dart';
 
 import 'package:dart_couch_widgets/dart_couch.dart';
+
+final _log = Logger('PlayPositionService');
 
 /// Persists per-audiobook playback positions and "done" markers.
 ///
@@ -23,6 +26,7 @@ import 'package:dart_couch_widgets/dart_couch.dart';
 /// put instead of racing on the `_rev`.
 class PlayPositionService extends ChangeNotifier {
   LiveDocHandle<PlayPosition>? _handle;
+  bool _disposed = false;
 
   PlayPositionService();
 
@@ -34,12 +38,16 @@ class PlayPositionService extends ChangeNotifier {
       docId,
       emptyValue: PlayPosition(deviceId: deviceUuid, id: docId),
     );
+    // Set before [LiveDocHandle.start], so that [dispose] detaches also when
+    // the load fails.
+    _handle = handle;
+    handle.onGivenUp = (error, stackTrace) =>
+        _log.severe('Play position not written', error, stackTrace);
     // Forward both optimistic and external changes to our listeners (grid,
     // player page). Deferred to post-frame so we never call setState() while
     // the widget tree is locked (e.g. during build/dispose).
     handle.state.addListener(_notifyDeferred);
     await handle.start();
-    _handle = handle;
     notifyListeners();
   }
 
@@ -82,12 +90,14 @@ class PlayPositionService extends ChangeNotifier {
   /// while the widget tree is locked (e.g. during dispose/unmount).
   void _notifyDeferred() {
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     });
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _handle?.onGivenUp = null;
     // The handle's lifetime is owned by [DocStore]; just detach our listener.
     _handle?.state.removeListener(_notifyDeferred);
     super.dispose();

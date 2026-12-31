@@ -18,7 +18,7 @@ The player is **fully visual**: cover-image tiles, no menus to read, no settings
 - **Parental controls that actually compose.** A small DSL of "hearing rules" (Hörregeln) lets you mix and match:
   - Maximum plays or minutes per day / week / month / rolling window
   - Only allowed during a time of day (e.g. 16:00–18:00)
-  - Only allowed on certain weekdays, or within a date range
+  - Only allowed on certain weekdays (optionally plus school and public holidays, imported from an ICS file or entered by hand), or within a date range
   - Folder-level shared budgets across a whole album or series
   - Composable with AND / OR / NOT for arbitrary policies
   - A **template picker** for the common cases — no DSL knowledge required
@@ -57,4 +57,4 @@ melos analyze
 melos test
 ```
 
-A self-hosted CouchDB instance is required for the two apps to sync; see the per-package READMEs for setup details.
+A self-hosted CouchDB instance (version 3.5 or later) is required for the two apps to sync; see the per-package READMEs for setup details.

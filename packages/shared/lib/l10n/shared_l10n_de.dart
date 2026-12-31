@@ -357,7 +357,7 @@ class SharedL10nDe extends SharedL10n {
 
   @override
   String deviceProfileSyncError(String message) {
-    return 'Synchronisation fehlgeschlagen. Bitte Speicherplatz und Verbindung prüfen und die App neu starten.\n\n$message';
+    return 'Synchronisation fehlgeschlagen. Bitte Speicherplatz und Verbindung prüfen.\n\n$message';
   }
 
   @override
@@ -871,8 +871,27 @@ class SharedL10nDe extends SharedL10n {
   String get folderDetailNoAudioFilesFound => 'Keine Audiodateien gefunden';
 
   @override
-  String get folderDetailErrorCreatingItem =>
-      'Fehler beim Erstellen des Medien-Eintrags';
+  String get folderDetailAdoptCoverTooltip =>
+      'Cover für diesen Ordner übernehmen';
+
+  @override
+  String get folderDetailAdoptCoverNone => 'Kein Cover vorhanden';
+
+  @override
+  String get folderDetailAdoptCoverReplaceTitle => 'Ordner-Cover ersetzen?';
+
+  @override
+  String folderDetailAdoptCoverReplaceText(String name) {
+    return 'Das vorhandene Cover des Ordners wird durch das Cover von „$name“ ersetzt.';
+  }
+
+  @override
+  String get folderDetailAdoptCoverReplaceAction => 'Ersetzen';
+
+  @override
+  String folderDetailAdoptCoverDone(String name) {
+    return 'Cover von „$name“ übernommen';
+  }
 
   @override
   String get folderDetailDeleteWithContents =>
@@ -890,6 +909,11 @@ class SharedL10nDe extends SharedL10n {
   @override
   String folderDetailImportedFolders(int count) {
     return '$count Ordner als Medien-Einträge importiert';
+  }
+
+  @override
+  String folderDetailCreatedItemSnack(String name, int count) {
+    return '„$name“ mit $count Datei(en) angelegt';
   }
 
   @override
@@ -958,16 +982,6 @@ class SharedL10nDe extends SharedL10n {
   @override
   String audioImportProgressLine(int count) {
     return '$count Dateien importiert';
-  }
-
-  @override
-  String audioImportUnsupported(String filename) {
-    return 'Nicht unterstützter Dateityp: $filename';
-  }
-
-  @override
-  String audioImportErrorAdding(String error) {
-    return 'Fehler beim Hinzufügen der Datei: $error';
   }
 
   @override
@@ -1044,19 +1058,41 @@ class SharedL10nDe extends SharedL10n {
   }
 
   @override
-  String audioImportSkippedFile(String filename) {
-    return 'Nicht unterstützte Datei übersprungen\n$filename';
-  }
-
-  @override
   String audioImportCompressingFile(String filename) {
     return 'Komprimiere Datei\n$filename';
   }
 
   @override
-  String audioImportFinishedFile(String filename) {
-    return 'Datei fertig\n$filename';
+  String audioImportAnalyzingFile(String filename) {
+    return 'Analysiere Lautstärke\n$filename';
   }
+
+  @override
+  String get audioImportCancelling => 'Import wird abgebrochen…';
+
+  @override
+  String audioImportCancelled(int count) {
+    return 'Import abgebrochen. Vollständig importierte Einträge: $count';
+  }
+
+  @override
+  String audioImportFailedFiles(String names, String reason) {
+    return 'Nicht importiert: $names\nGrund: $reason';
+  }
+
+  @override
+  String audioImportNamesAndMore(String names, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count weitere',
+      one: '1 weitere',
+    );
+    return '$names und $_temp0';
+  }
+
+  @override
+  String get audioImportReasonUnsupported => 'Nicht unterstützter Dateityp';
 
   @override
   String get hearingStatsAllKids => 'Alle Kinder';
@@ -1107,4 +1143,110 @@ class SharedL10nDe extends SharedL10n {
 
   @override
   String get selectionMoveToNewSubfolder => 'In neuen Unterordner';
+
+  @override
+  String get dayHolidays => 'Ferien & Feiertage';
+
+  @override
+  String get constraintDayOfWeekHolidaysOnly => 'Nur Ferien & Feiertage';
+
+  @override
+  String constraintDayOfWeekPlusHolidays(String base) {
+    return '$base, Ferien & Feiertage';
+  }
+
+  @override
+  String get editorHolidaysHint =>
+      'Die Tage werden im Menü unter „Ferien & Feiertage“ gepflegt.';
+
+  @override
+  String get preset2xMonFri3xSatSunHolidays => '2× Mo–Fr, 3× Sa/So/Ferien';
+
+  @override
+  String get holidayCalendarDescription =>
+      'An diesen Tagen greift in Hörregeln die Auswahl „Ferien & Feiertage“. Termine lassen sich aus einer ICS-Datei importieren (auch per Ziehen auf diese Seite) oder von Hand eintragen.';
+
+  @override
+  String get holidayCalendarEmpty => 'Noch keine Einträge.';
+
+  @override
+  String holidayCalendarValidUntil(String date) {
+    return 'Einträge bis $date';
+  }
+
+  @override
+  String get holidayCalendarAdd => 'Hinzufügen';
+
+  @override
+  String get holidayCalendarImportIcs => 'ICS importieren';
+
+  @override
+  String get holidayCalendarAddTitle => 'Eintrag hinzufügen';
+
+  @override
+  String get holidayCalendarName => 'Name';
+
+  @override
+  String get holidayCalendarYearly => 'Jährlich';
+
+  @override
+  String get holidayCalendarImportTitle => 'Termine importieren';
+
+  @override
+  String holidayCalendarImportSkipped(int count) {
+    return 'Übersprungene Termine: $count';
+  }
+
+  @override
+  String holidayCalendarImportSimplified(int count) {
+    return 'Serientermine, die nur einmal übernommen werden: $count';
+  }
+
+  @override
+  String get holidayCalendarNoEvents => 'Keine Termine in der Datei gefunden.';
+
+  @override
+  String holidayCalendarReadError(String error) {
+    return 'Die Datei konnte nicht gelesen werden: $error';
+  }
+
+  @override
+  String holidayCalendarLoadError(String error) {
+    return 'Der Kalender konnte nicht geladen werden: $error';
+  }
+
+  @override
+  String get holidayCalendarSaveError => 'Speichern fehlgeschlagen.';
+
+  @override
+  String get audioImportReasonTracksMissing =>
+      'Bereits gespeicherte Titel wurden gelöscht, vermutlich von einem zweiten Companion. Bitte erneut importieren.';
+
+  @override
+  String audioImportOtherFailures(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Außerdem $count weitere Dateien aus anderen Gründen',
+      one: 'Außerdem 1 weitere Datei aus anderem Grund',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginFailedNetwork => 'Netzwerkfehler. Bitte Verbindung prüfen.';
+
+  @override
+  String loginFailedUnsupportedServer(String found, String minimum) {
+    return 'Der Server läuft mit CouchDB $found. Benötigt wird CouchDB $minimum oder neuer.';
+  }
+
+  @override
+  String get loginFailedCredentials =>
+      'Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.';
+
+  @override
+  String loginFailedWithReason(String reason) {
+    return 'Anmeldung fehlgeschlagen: $reason';
+  }
 }

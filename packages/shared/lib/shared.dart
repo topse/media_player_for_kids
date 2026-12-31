@@ -8,6 +8,7 @@ export 'widgets/media_base_icon.dart';
 export 'constraints/global_constraints.dart';
 export 'constraints/hearing_constraint.dart';
 export 'constraints/hearing_stats.dart';
+export 'constraints/holiday_calendar.dart';
 export 'constraints/constraint_evaluator.dart';
 export 'constraints/constraint_description.dart';
 export 'constraints/play_log.dart';

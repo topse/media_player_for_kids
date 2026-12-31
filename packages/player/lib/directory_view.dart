@@ -533,7 +533,7 @@ class _HolderEvalCache {
     Map<String, MediaBase> allDocuments,
     BuildContext context,
   ) {
-    const evaluator = ConstraintEvaluator();
+    final evaluator = statsService.evaluator;
     final loc = SharedL10n.of(context);
     final globalConstraint = statsService.globalConstraint;
     final globalStats = statsService.globalStats();

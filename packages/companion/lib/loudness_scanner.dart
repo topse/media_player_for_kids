@@ -4,6 +4,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'import_cancel_token.dart';
+
 /// Returns the path to the ffmpeg executable.
 /// Prefers the bundled copy next to the app executable, falls back to system PATH.
 String _ffmpegPath() {
@@ -58,17 +60,52 @@ class AudioAnalysis {
 /// TPK is only printed when the running maximum is updated; the last occurrence
 /// equals the file-level true peak. Multiple channel values are reduced to the
 /// highest (least negative).
-Future<AudioAnalysis?> analyzeAudio(String filePath) =>
-    Isolate.run(() => _analyzeAudioInIsolate(filePath));
+///
+/// Throws [ImportCancelledException] if [cancel] was cancelled; ffmpeg is
+/// killed in that case.
+Future<AudioAnalysis?> analyzeAudio(
+  String filePath, {
+  ImportCancelToken? cancel,
+}) async {
+  cancel?.throwIfCancelled();
+  // The token lives in this isolate, so the analysis isolate sends the ffmpeg
+  // pid back to have it registered.
+  final pidPort = cancel == null ? null : ReceivePort();
+  int? pid;
+  pidPort?.listen((message) {
+    pid = message as int;
+    cancel!.registerPid(pid!);
+  });
+  try {
+    final analysis = await _runAnalysis(filePath, pidPort?.sendPort);
+    // A killed ffmpeg still leaves a valid-looking last progress line, which
+    // would yield partial values.
+    cancel?.throwIfCancelled();
+    return analysis;
+  } finally {
+    pidPort?.close();
+    if (pid != null) cancel!.unregisterPid(pid!);
+  }
+}
 
-Future<AudioAnalysis?> _analyzeAudioInIsolate(String filePath) async {
+/// Separate function so that the isolate closure captures nothing but its
+/// parameters: neither the token nor the ReceivePort can be sent to an isolate.
+Future<AudioAnalysis?> _runAnalysis(String filePath, SendPort? pidPort) =>
+    Isolate.run(() => _analyzeAudioInIsolate(filePath, pidPort));
+
+Future<AudioAnalysis?> _analyzeAudioInIsolate(
+  String filePath,
+  SendPort? pidPort,
+) async {
   try {
     final process = await Process.start(_ffmpegPath(), [
+      '-nostdin',
       '-i', filePath,
       '-af', 'ebur128=peak=true',
       '-f', 'null',
       '-',
     ]);
+    pidPort?.send(process.pid);
 
     // stdout is empty for null output — drain it so the process doesn't stall.
     process.stdout.drain<void>();
@@ -183,29 +220,46 @@ int? _parseDuration(String text) {
       centiseconds * 10;
 }
 
+/// Whether the first audio stream in ffmpeg's description of a file is mono.
+/// Only its stream line counts: the rest of the output repeats the file name
+/// and the tags, which may contain "mono" themselves.
+bool isMonoAudio(String ffmpegOutput) {
+  final stream = RegExp(
+    r'^\s*Stream #\d+:\d+.*?: Audio: .*$',
+    multiLine: true,
+  ).firstMatch(ffmpegOutput);
+  if (stream == null) return false;
+  return RegExp(r' Hz, (?:mono|1 channels?)\b').hasMatch(stream[0]!);
+}
+
 /// Compresses an audio file to AAC format using FFmpeg.
 /// Returns the path to the compressed file, or null if compression fails.
 /// Uses 160kbps for stereo files, 80kbps for mono files.
-Future<String?> compressAudioFile(String inputPath, String outputPath) async {
+///
+/// Throws [ImportCancelledException] if [cancel] was cancelled; ffmpeg is
+/// killed in that case.
+Future<String?> compressAudioFile(
+  String inputPath,
+  String outputPath, {
+  ImportCancelToken? cancel,
+}) async {
   try {
     // First, check if the input file is mono or stereo
-    final probeResult = await Process.run(_ffmpegPath(), [
+    final probeResult = await _runFfmpeg([
       '-i', inputPath,
       '-hide_banner',
-    ], stderrEncoding: const SystemEncoding());
+    ], cancel);
 
-    final probeOutput = probeResult.stderr as String;
-    bool isMono = probeOutput.contains('mono') || probeOutput.contains('1 channel');
-    int bitrate = isMono ? 80 : 160; // 80kbps for mono, 160kbps for stereo
+    int bitrate = isMonoAudio(probeResult.stderr) ? 80 : 160; // 80kbps for mono, 160kbps for stereo
 
     // Compress to AAC using the determined bitrate
-    final result = await Process.run(_ffmpegPath(), [
+    final result = await _runFfmpeg([
       '-i', inputPath,
       '-c:a', 'aac',
       '-b:a', '${bitrate}k',
       '-y', // overwrite output file if it exists
       outputPath,
-    ], stderrEncoding: const SystemEncoding());
+    ], cancel);
 
     if (result.exitCode == 0) {
       final outputFile = File(outputPath);
@@ -215,8 +269,36 @@ Future<String?> compressAudioFile(String inputPath, String outputPath) async {
     } else {
       debugPrint('FFmpeg compression failed: ${result.stderr}');
     }
+  } on ImportCancelledException {
+    rethrow;
   } catch (e) {
     debugPrint('FFmpeg compression error: $e');
   }
   return null;
+}
+
+/// Like Process.run, but the process can be killed through [cancel].
+Future<({int exitCode, String stderr})> _runFfmpeg(
+  List<String> arguments,
+  ImportCancelToken? cancel,
+) async {
+  cancel?.throwIfCancelled();
+  final process = await Process.start(_ffmpegPath(), [
+    '-nostdin',
+    ...arguments,
+  ]);
+  cancel?.registerPid(process.pid);
+  try {
+    final (_, stderr) = await (
+      process.stdout.drain<void>(),
+      process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join(),
+    ).wait;
+    final exitCode = await process.exitCode;
+    cancel?.throwIfCancelled();
+    return (exitCode: exitCode, stderr: stderr);
+  } finally {
+    cancel?.unregisterPid(process.pid);
+  }
 }

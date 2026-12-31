@@ -123,7 +123,16 @@ class DayOfWeekConstraint extends HearingConstraint
   /// ISO weekday numbers: 1 = Monday, 7 = Sunday.
   @MappableField(key: 'allowed_days')
   final List<int> allowedDays;
-  const DayOfWeekConstraint({required this.allowedDays});
+
+  /// Treats holidays of the `holiday-calendar` document as an eighth "day":
+  /// the node passes on an allowed weekday **or** on a holiday. Additive, so
+  /// existing weekday rules keep their meaning when a calendar appears.
+  @MappableField(key: 'include_holidays')
+  final bool includeHolidays;
+  const DayOfWeekConstraint({
+    required this.allowedDays,
+    this.includeHolidays = false,
+  });
 }
 
 @MappableClass(discriminatorValue: 'date_range')

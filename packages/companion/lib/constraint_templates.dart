@@ -93,6 +93,26 @@ List<ConstraintTemplate> constraintTemplates(SharedL10n loc) => [
         ]),
       ),
       ConstraintTemplate(
+        label: loc.preset2xMonFri3xSatSunHolidays,
+        emoji: '🏖️',
+        constraint: const LogicalOrConstraint(nodes: [
+          LogicalAndConstraint(nodes: [
+            DayOfWeekConstraint(allowedDays: [1, 2, 3, 4, 5]),
+            PlayCountConstraint(
+              maxCount: 2,
+              window: TimeWindow(type: TimeWindowType.perDay),
+            ),
+          ]),
+          LogicalAndConstraint(nodes: [
+            DayOfWeekConstraint(allowedDays: [6, 7], includeHolidays: true),
+            PlayCountConstraint(
+              maxCount: 3,
+              window: TimeWindow(type: TimeWindowType.perDay),
+            ),
+          ]),
+        ]),
+      ),
+      ConstraintTemplate(
         label: loc.preset2hMonFri3hSatSun,
         emoji: '⏰',
         constraint: const LogicalOrConstraint(nodes: [

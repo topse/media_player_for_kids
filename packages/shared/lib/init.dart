@@ -2,6 +2,7 @@ import 'models/datatypes.dart';
 import 'constraints/global_constraints.dart';
 import 'constraints/hearing_constraint.dart';
 import 'constraints/hearing_stats.dart';
+import 'constraints/holiday_calendar.dart';
 import 'constraints/play_log.dart';
 
 /// Initializes all dart_mappable mappers in the shared package.
@@ -23,4 +24,6 @@ void initializeMappers() {
   PlayPositionMapper.ensureInitialized();
   DeviceIdentityMapper.ensureInitialized();
   GlobalConstraintsMapper.ensureInitialized();
+  HolidayEntryMapper.ensureInitialized();
+  HolidayCalendarMapper.ensureInitialized();
 }

@@ -56,7 +56,7 @@ Constraints are a composable tree of nodes stored as JSON on `MediaBase.hearingC
 | `PlayDurationConstraint` | Max N minutes per time window |
 | `FolderItemCountConstraint` | Max N distinct children started per window |
 | `TimeOfDayConstraint` | Allowed only during HH:mm–HH:mm (supports overnight) |
-| `DayOfWeekConstraint` | Allowed only on specified ISO weekdays |
+| `DayOfWeekConstraint` | Allowed only on specified ISO weekdays, optionally also on holidays (`includeHolidays`) |
 | `DateRangeConstraint` | Allowed only within a date range |
 | `LogicalAndConstraint` | All children must pass (worst-case) |
 | `LogicalOrConstraint` | At least one child must pass (best-case) |
@@ -65,6 +65,15 @@ Constraints are a composable tree of nodes stored as JSON on `MediaBase.hearingC
 **Time windows** (`TimeWindowType`): `perDay`, `perWeek`, `perMonth`, `sinceDate`, `rollingHours`
 
 **Play counting is fractional:** `PlayCountConstraint` sums `playCountFraction` over the window — a 10 % listen consumes 0.1 plays, and a session split into several segments by seeks consumes the fraction actually heard, never one count per segment. (There is no per-event count mode; an earlier `CountMode` design was never implemented.)
+
+### Holiday Calendar (Ferien & Feiertage)
+
+One replicated `holiday-calendar` document holds the holidays; the companion is the only writer. Entries are inclusive local calendar days (`yyyy-MM-dd`), so evaluation needs no time zone handling.
+
+- `includeHolidays` is **additive**: a holiday counts like an eighth weekday next to `allowedDays`, it does not replace the actual weekday. (With "replace", every existing "Mo–Fr" rule would silently lock on holidays.) "Less on holidays" is expressed with `LogicalNotConstraint`.
+- A missing or empty calendar means **no holidays are known**, i.e. the plain weekday rule — not "allowed", which would grant the holiday budget every day.
+- The calendar is injected into `ConstraintEvaluator` by the caller. In the player every evaluation must use the evaluator of `HearingStatsService`; a bare `ConstraintEvaluator()` compiles but ignores holidays.
+- Apps older than this feature ignore the flag and can drop it when they rewrite an item, so update the players before using it in rules.
 
 ### Evaluation Semantics — Nearest Wins
 
@@ -79,7 +88,7 @@ Constraints are a composable tree of nodes stored as JSON on `MediaBase.hearingC
 
 **Remaining allowance semantics for logical operators** (critical — past bug source):
 - `_allowanceAnd`: if **any** child evaluates to `blocked` (including non-time-based nodes like `DayOfWeekConstraint`), return `0` — the AND branch is gated off and contributes no time
-- `_allowanceOr`: only count **passing** (non-blocked) branches; a blocked branch is skipped entirely; if ALL branches are blocked return `0`
+- `_allowanceOr`: only count **passing** (non-blocked) branches; a blocked branch is skipped entirely; if ALL branches are blocked return `0`; a passing branch without a time limit makes the whole OR unlimited (`null`), e.g. OR(Monday, 10 min/day) has no limit on Mondays
 - Without this, a blocked `DayOfWeekConstraint` returns `null` from `_allowance` (not time-based) and is silently ignored, causing its sibling `PlayDurationConstraint` to bleed through as if the branch were active — e.g. OR(AND(Mon-Fri, 1min), AND(Sat-Sun, 3min)) on Monday would incorrectly give 3 min allowance instead of 1 min
 
 ### Play Event Tracking
@@ -93,7 +102,7 @@ The item `title` (MediaItem name at recording time, survives deletion/rename) is
 
 **Minimum play threshold (cross-cutting contract):** The play log only stores `PlayEvent` records for **contiguous play segments** that meet the admin-configured minimum threshold; shorter segments are discarded. Per-item, per-folder, and global constraints all read from the same filtered event stream, so they share the same threshold semantics. Natural completions are never discarded regardless of duration. The per-segment rule, skip-resets-segment behavior, and worked examples are described in [packages/player/CLAUDE.md](packages/player/CLAUDE.md) (the player is the only writer).
 
-**Storage layout (data-model decision):** play stats are stored as a single replicated `playlog-<deviceUuid>` document per device, structured by `itemId`. Events older than 31 days are aggregated into `playlog_archive-<deviceUuid>` (per-item monthly buckets) so the live playlog never grows unbounded. Both documents are consumed by the companion for statistics.
+**Storage layout (data-model decision):** play stats are stored as a single replicated `playlog-<deviceUuid>` document per device, structured by `itemId`. Events older than 31 days are aggregated into `playlog_archive-<deviceUuid>` (per-item monthly buckets) so the live playlog never grows unbounded. Events are pruned from the playlog only after the archive write succeeded. An external change of the playlog (e.g. a companion purge) must never discard the running or not yet written segments. Both documents are consumed by the companion for statistics.
 
 **Audiobook resume positions** use the same per-device pattern: a replicated `playposition-<deviceUuid>` document keyed by `itemId`, with each entry carrying the item `title` plus either a resume `position` (track + seconds) or a `done` marker. Replicated (not `_local/...`) so the companion can purge entries when items are deleted (see Catalog deletion below) and so positions survive a reinstall via replication. The player is the only writer.
 
@@ -103,7 +112,7 @@ The item `title` (MediaItem name at recording time, survives deletion/rename) is
 
 Enforcement happens at three levels — all are required behavior the player implements:
 
-- **Hard gate at play start.** A blocked item must not load audio, must not record stats, and must close the player.
+- **Hard gate at play start.** A blocked item must not load audio, must not record stats, and must close the player. `FolderItemCountConstraint` gates only this start: the title already playing used its own slot and must not be cut off by it, also when combined with other rules.
 - **Mid-playback enforcement with grace period.** Once allowance is exhausted mid-playback, the kid may finish the current item *only* if the remaining item duration is within the admin-configured grace period ("Kulanzzeit"); otherwise playback stops and the player closes. Grace period applies equally to per-item and global constraints. Player-specific details (how remaining duration is measured, repeat-mode carve-out) are in [packages/player/CLAUDE.md](packages/player/CLAUDE.md).
 - **Soft visual hint in the grid.** Items must show a child-friendly indicator when they are blocked (dark + lock icon) or when the kid's remaining allowance — including the grace period — is no longer enough to hear the item to its natural end (small red timer icon in the bottom-left). Otherwise no marker is shown. No text — the indicator must be readable to non-reading children. The "cannot finish" check uses the same most-restrictive-wins combine of per-item and global allowance as everywhere else.
 
@@ -139,4 +148,4 @@ Each device has a profile UUID. A `DeviceIdentity` document (`device-id-<uuid>`)
 
 ### Test Coverage
 
-The behaviour contracts in this document are guarded by tests in `packages/shared/test/constraints/` — `constraint_evaluator_test.dart` covers node types, time windows, nearest-wins, remaining allowance, and complex OR/AND interaction; `constraint_description_test.dart` covers the German text summaries. Treat these tests as a regression net for any change to the constraint DSL or evaluation semantics.
+The behaviour contracts in this document are guarded by tests in `packages/shared/test/constraints/` — `constraint_evaluator_test.dart` covers node types, time windows, nearest-wins, remaining allowance, and complex OR/AND interaction; `constraint_description_test.dart` covers the German text summaries; `holiday_calendar_test.dart` covers the holiday date matching. Treat these tests as a regression net for any change to the constraint DSL or evaluation semantics.

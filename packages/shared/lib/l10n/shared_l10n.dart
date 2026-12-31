@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
 import 'shared_l10n_de.dart';
@@ -78,8 +78,7 @@ abstract class SharedL10n {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class SharedL10n {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -671,7 +668,7 @@ abstract class SharedL10n {
   /// No description provided for @deviceProfileSyncError.
   ///
   /// In en, this message translates to:
-  /// **'Synchronization failed. Please check storage space and connection, then restart the app.\n\n{message}'**
+  /// **'Synchronization failed. Please check storage space and connection.\n\n{message}'**
   String deviceProfileSyncError(String message);
 
   /// No description provided for @playerAppTitle.
@@ -1598,11 +1595,41 @@ abstract class SharedL10n {
   /// **'No audio files found'**
   String get folderDetailNoAudioFilesFound;
 
-  /// No description provided for @folderDetailErrorCreatingItem.
+  /// No description provided for @folderDetailAdoptCoverTooltip.
   ///
   /// In en, this message translates to:
-  /// **'Error creating media item'**
-  String get folderDetailErrorCreatingItem;
+  /// **'Use cover for this folder'**
+  String get folderDetailAdoptCoverTooltip;
+
+  /// No description provided for @folderDetailAdoptCoverNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No cover available'**
+  String get folderDetailAdoptCoverNone;
+
+  /// No description provided for @folderDetailAdoptCoverReplaceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace folder cover?'**
+  String get folderDetailAdoptCoverReplaceTitle;
+
+  /// No description provided for @folderDetailAdoptCoverReplaceText.
+  ///
+  /// In en, this message translates to:
+  /// **'The folder\'s existing cover will be replaced by the cover of \"{name}\".'**
+  String folderDetailAdoptCoverReplaceText(String name);
+
+  /// No description provided for @folderDetailAdoptCoverReplaceAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get folderDetailAdoptCoverReplaceAction;
+
+  /// No description provided for @folderDetailAdoptCoverDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Cover of \"{name}\" applied'**
+  String folderDetailAdoptCoverDone(String name);
 
   /// No description provided for @folderDetailDeleteWithContents.
   ///
@@ -1627,6 +1654,12 @@ abstract class SharedL10n {
   /// In en, this message translates to:
   /// **'Imported {count} folder(s) as media items'**
   String folderDetailImportedFolders(int count);
+
+  /// No description provided for @folderDetailCreatedItemSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Created \"{name}\" with {count} file(s)'**
+  String folderDetailCreatedItemSnack(String name, int count);
 
   /// No description provided for @importDialogTitleFiles.
   ///
@@ -1735,18 +1768,6 @@ abstract class SharedL10n {
   /// In en, this message translates to:
   /// **'Imported {count} file(s)'**
   String audioImportProgressLine(int count);
-
-  /// No description provided for @audioImportUnsupported.
-  ///
-  /// In en, this message translates to:
-  /// **'Unsupported file type: {filename}'**
-  String audioImportUnsupported(String filename);
-
-  /// No description provided for @audioImportErrorAdding.
-  ///
-  /// In en, this message translates to:
-  /// **'Error adding file: {error}'**
-  String audioImportErrorAdding(String error);
 
   /// No description provided for @loginEditTooltip.
   ///
@@ -1862,23 +1883,47 @@ abstract class SharedL10n {
   /// **'Importing file\n{filename}'**
   String audioImportImportingFile(String filename);
 
-  /// No description provided for @audioImportSkippedFile.
-  ///
-  /// In en, this message translates to:
-  /// **'Skipped unsupported file\n{filename}'**
-  String audioImportSkippedFile(String filename);
-
   /// No description provided for @audioImportCompressingFile.
   ///
   /// In en, this message translates to:
   /// **'Compressing file\n{filename}'**
   String audioImportCompressingFile(String filename);
 
-  /// No description provided for @audioImportFinishedFile.
+  /// No description provided for @audioImportAnalyzingFile.
   ///
   /// In en, this message translates to:
-  /// **'Finished file\n{filename}'**
-  String audioImportFinishedFile(String filename);
+  /// **'Analyzing loudness\n{filename}'**
+  String audioImportAnalyzingFile(String filename);
+
+  /// No description provided for @audioImportCancelling.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling import…'**
+  String get audioImportCancelling;
+
+  /// No description provided for @audioImportCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Import cancelled. Completely imported entries: {count}'**
+  String audioImportCancelled(int count);
+
+  /// No description provided for @audioImportFailedFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Not imported: {names}\nReason: {reason}'**
+  String audioImportFailedFiles(String names, String reason);
+
+  /// No description provided for @audioImportNamesAndMore.
+  ///
+  /// In en, this message translates to:
+  /// **'{names} and {count, plural, =1{1 more} other{{count} more}}'**
+  String audioImportNamesAndMore(String names, int count);
+
+  /// No description provided for @audioImportReasonUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported file type'**
+  String get audioImportReasonUnsupported;
 
   /// No description provided for @hearingStatsAllKids.
   ///
@@ -1951,6 +1996,162 @@ abstract class SharedL10n {
   /// In en, this message translates to:
   /// **'To new subfolder'**
   String get selectionMoveToNewSubfolder;
+
+  /// No description provided for @dayHolidays.
+  ///
+  /// In en, this message translates to:
+  /// **'Holidays'**
+  String get dayHolidays;
+
+  /// No description provided for @constraintDayOfWeekHolidaysOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Holidays only'**
+  String get constraintDayOfWeekHolidaysOnly;
+
+  /// No description provided for @constraintDayOfWeekPlusHolidays.
+  ///
+  /// In en, this message translates to:
+  /// **'{base}, holidays'**
+  String constraintDayOfWeekPlusHolidays(String base);
+
+  /// No description provided for @editorHolidaysHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The days are maintained in the menu under “Holidays”.'**
+  String get editorHolidaysHint;
+
+  /// No description provided for @preset2xMonFri3xSatSunHolidays.
+  ///
+  /// In en, this message translates to:
+  /// **'2× Mon–Fri, 3× Sat/Sun/holidays'**
+  String get preset2xMonFri3xSatSunHolidays;
+
+  /// No description provided for @holidayCalendarDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'On these days the “Holidays” selection in hearing rules applies. Dates can be imported from an ICS file (also by dropping it onto this page) or entered manually.'**
+  String get holidayCalendarDescription;
+
+  /// No description provided for @holidayCalendarEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No entries yet.'**
+  String get holidayCalendarEmpty;
+
+  /// No description provided for @holidayCalendarValidUntil.
+  ///
+  /// In en, this message translates to:
+  /// **'Entries up to {date}'**
+  String holidayCalendarValidUntil(String date);
+
+  /// No description provided for @holidayCalendarAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get holidayCalendarAdd;
+
+  /// No description provided for @holidayCalendarImportIcs.
+  ///
+  /// In en, this message translates to:
+  /// **'Import ICS'**
+  String get holidayCalendarImportIcs;
+
+  /// No description provided for @holidayCalendarAddTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add entry'**
+  String get holidayCalendarAddTitle;
+
+  /// No description provided for @holidayCalendarName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get holidayCalendarName;
+
+  /// No description provided for @holidayCalendarYearly.
+  ///
+  /// In en, this message translates to:
+  /// **'Every year'**
+  String get holidayCalendarYearly;
+
+  /// No description provided for @holidayCalendarImportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Import dates'**
+  String get holidayCalendarImportTitle;
+
+  /// No description provided for @holidayCalendarImportSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped events: {count}'**
+  String holidayCalendarImportSkipped(int count);
+
+  /// No description provided for @holidayCalendarImportSimplified.
+  ///
+  /// In en, this message translates to:
+  /// **'Recurring events imported only once: {count}'**
+  String holidayCalendarImportSimplified(int count);
+
+  /// No description provided for @holidayCalendarNoEvents.
+  ///
+  /// In en, this message translates to:
+  /// **'No events found in the file.'**
+  String get holidayCalendarNoEvents;
+
+  /// No description provided for @holidayCalendarReadError.
+  ///
+  /// In en, this message translates to:
+  /// **'The file could not be read: {error}'**
+  String holidayCalendarReadError(String error);
+
+  /// No description provided for @holidayCalendarLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'The calendar could not be loaded: {error}'**
+  String holidayCalendarLoadError(String error);
+
+  /// No description provided for @holidayCalendarSaveError.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving failed.'**
+  String get holidayCalendarSaveError;
+
+  /// No description provided for @audioImportReasonTracksMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Already stored tracks were deleted, probably by a second companion. Please import again.'**
+  String get audioImportReasonTracksMissing;
+
+  /// No description provided for @audioImportOtherFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Also 1 more file for another reason} other{Also {count} more files for other reasons}}'**
+  String audioImportOtherFailures(int count);
+
+  /// No description provided for @loginFailedNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Network error. Please check your connection.'**
+  String get loginFailedNetwork;
+
+  /// No description provided for @loginFailedUnsupportedServer.
+  ///
+  /// In en, this message translates to:
+  /// **'The server is CouchDB {found}. CouchDB {minimum} or later is required.'**
+  String loginFailedUnsupportedServer(String found, String minimum);
+
+  /// No description provided for @loginFailedCredentials.
+  ///
+  /// In en, this message translates to:
+  /// **'Login failed. Please check your credentials.'**
+  String get loginFailedCredentials;
+
+  /// No description provided for @loginFailedWithReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Login failed: {reason}'**
+  String loginFailedWithReason(String reason);
 }
 
 class _SharedL10nDelegate extends LocalizationsDelegate<SharedL10n> {

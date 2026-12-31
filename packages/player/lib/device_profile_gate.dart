@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dart_couch_widgets/dart_couch.dart';
+import 'package:dart_couch_widgets/dart_couch_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:logging/logging.dart';
@@ -15,6 +16,7 @@ import 'error_overlay.dart';
 import 'hearing_stats_service.dart';
 import 'kid_name_dialog.dart';
 import 'play_position_service.dart';
+import 'replication_error.dart';
 
 final _log = Logger('DeviceProfileGate');
 
@@ -42,15 +44,40 @@ bool deviceProfileReady() {
 ///
 /// Called from `onLogin` when [deviceProfileReady], otherwise by
 /// [ProfileSyncGate] once the profile's documents are local. Requires
-/// [DartCouchDb] and `DocStore` to be registered. Idempotent.
-Future<void> initDeviceServices(String deviceUuid) async {
+/// [DartCouchDb] and `DocStore` to be registered. Idempotent, and repeatable
+/// after a failure.
+Future<void> initDeviceServices(String deviceUuid) =>
+    serialiseDbServices(() => startDeviceServices(deviceUuid));
+
+/// Runs [change] after every earlier change of the database services has
+/// ended. Starting the services and replacing the database share this one
+/// queue: otherwise a new login could swap the database under a running start,
+/// leaving services bound to the old one.
+Future<void> serialiseDbServices(Future<void> Function() change) {
+  final run = _dbServicesQueue.then((_) => change());
+  _dbServicesQueue = run.then<void>((_) {}, onError: (_) {});
+  return run;
+}
+
+Future<void> _dbServicesQueue = Future.value();
+
+/// [initDeviceServices] without the queue, for use inside
+/// [serialiseDbServices] only.
+Future<void> startDeviceServices(String deviceUuid) async {
   if (di.isRegistered<PlayPositionService>()) return;
   final playPos = PlayPositionService();
+  try {
+    await playPos.load(deviceUuid);
+    // Initialise hearing stats from the playlog document.
+    await di<HearingStatsService>().init(deviceUuid);
+  } catch (_) {
+    playPos.dispose();
+    rethrow;
+  }
+  // Registered last: it marks the services as started. Registering it before
+  // both have loaded would make a retry skip the hearing stats, and the
+  // hearing rules would silently not apply.
   di.registerSingleton<PlayPositionService>(playPos);
-  await playPos.load(deviceUuid);
-
-  // Initialise hearing stats from the playlog document.
-  await di<HearingStatsService>().init(deviceUuid);
 }
 
 /// The server-side copy of the user database. Reading profiles from there
@@ -256,6 +283,9 @@ class _ProfileSyncGateState extends State<ProfileSyncGate> {
   bool _wakelock = false;
   bool _disposed = false;
 
+  /// Why the last attempt to start failed, `null` while one is under way.
+  Object? _failure;
+
   /// Replication state of the user db while waiting (null in HTTP mode).
   ReplicationProgress? _replication;
   OfflineFirstDb? _watchedDb;
@@ -294,7 +324,8 @@ class _ProfileSyncGateState extends State<ProfileSyncGate> {
     if (db == null || !mounted) return;
     final progress = db.replicationController.progress.value;
     if (progress.state == _replication?.state &&
-        progress.message == _replication?.message) {
+        progress.message == _replication?.message &&
+        progress.error == _replication?.error) {
       return;
     }
     setState(() => _replication = progress);
@@ -306,8 +337,15 @@ class _ProfileSyncGateState extends State<ProfileSyncGate> {
     } catch (e, st) {
       // Otherwise the gate would spin forever without any visible hint.
       _releaseWakelock();
+      _unwatchReplication();
       reportAppError(e, st, context: 'ProfileSyncGate');
+      if (mounted) setState(() => _failure = e);
     }
+  }
+
+  void _retry() {
+    setState(() => _failure = null);
+    _run();
   }
 
   Future<void> _waitAndStart() async {
@@ -374,19 +412,29 @@ class _ProfileSyncGateState extends State<ProfileSyncGate> {
   @override
   Widget build(BuildContext context) {
     if (_ready) return widget.child;
+    final failure = _failure;
+    if (failure != null) {
+      return _WaitScaffold(
+        hint: SharedL10n.of(context).deviceProfileSyncError('$failure'),
+        isError: true,
+        action: FilledButton(
+          onPressed: _retry,
+          child: Text(DartCouchWidgetsLocalizations.of(context)!.retry),
+        ),
+      );
+    }
     if (_total == 0) return const _WaitScaffold();
     final l10n = SharedL10n.of(context);
     final replication = _replication;
     final String? hint;
     var isError = false;
-    switch (replication?.state) {
-      case ReplicationState.error:
-        isError = true;
-        hint = l10n.deviceProfileSyncError(replication?.message ?? '');
-      case ReplicationState.waitingForNetwork:
-        hint = l10n.deviceProfileSyncWaitingForNetwork;
-      default:
-        hint = null;
+    if (replication != null && isReplicationFailure(replication)) {
+      isError = true;
+      hint = l10n.deviceProfileSyncError(replicationFailureText(replication));
+    } else if (replication?.state == ReplicationState.waitingForNetwork) {
+      hint = l10n.deviceProfileSyncWaitingForNetwork;
+    } else {
+      hint = null;
     }
     return _WaitScaffold(
       message: l10n.deviceProfileSyncing(_arrived, _total),
@@ -466,11 +514,15 @@ class _WaitScaffold extends StatelessWidget {
   /// Shows [hint] as an error and stops the spinner.
   final bool isError;
 
+  /// Button below everything else.
+  final Widget? action;
+
   const _WaitScaffold({
     this.message,
     this.progress,
     this.hint,
     this.isError = false,
+    this.action,
   });
 
   @override
@@ -507,6 +559,7 @@ class _WaitScaffold extends StatelessWidget {
                   style: TextStyle(color: isError ? colors.error : null),
                 ),
               ],
+              if (action != null) ...[const SizedBox(height: 24), action!],
             ],
           ),
         ),

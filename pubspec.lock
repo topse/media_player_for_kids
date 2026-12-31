@@ -65,14 +65,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
-  async_queue:
-    dependency: transitive
-    description:
-      name: async_queue
-      sha256: "8ec4fd2def73f44bdde9b13ff9ebef57e16e533a3216ad45788d29e40b1e08f3"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.0"
   audio_service:
     dependency: transitive
     description:
@@ -269,20 +261,20 @@ packages:
     dependency: transitive
     description:
       path: "packages/dart_couch"
-      ref: "76e9a99601f2a14f28611fcbc7a75481c546c1ee"
-      resolved-ref: "76e9a99601f2a14f28611fcbc7a75481c546c1ee"
+      ref: db9c31e43bcaf0c212ec37620b60529efe5016ba
+      resolved-ref: db9c31e43bcaf0c212ec37620b60529efe5016ba
       url: "https://github.com/topse/dart_couch"
     source: git
-    version: "1.0.28+1"
+    version: "2.0.0+1"
   dart_couch_widgets:
     dependency: transitive
     description:
       path: "packages/dart_couch_widgets"
       ref: HEAD
-      resolved-ref: "76e9a99601f2a14f28611fcbc7a75481c546c1ee"
+      resolved-ref: db9c31e43bcaf0c212ec37620b60529efe5016ba
       url: "https://github.com/topse/dart_couch"
     source: git
-    version: "1.0.24+1"
+    version: "2.0.0+1"
   dart_mappable:
     dependency: transitive
     description:
@@ -371,6 +363,30 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.0.1"
+  file_selector:
+    dependency: transitive
+    description:
+      name: file_selector
+      sha256: bd15e43e9268db636b53eeaca9f56324d1622af30e5c34d6e267649758c84d9a
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
+  file_selector_android:
+    dependency: transitive
+    description:
+      name: file_selector_android
+      sha256: d670cd0ce77a2e785b18d8b4d0a8d6a222d6a813ec9b7ddf2790a1b4fb6fa92c
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.2+11"
+  file_selector_ios:
+    dependency: transitive
+    description:
+      name: file_selector_ios
+      sha256: "5b42ec0ef7626124b4624ea244341e9df780406793c204e89fa68a2e71af115c"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.3+7"
   file_selector_linux:
     dependency: transitive
     description:
@@ -395,6 +411,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.7.0"
+  file_selector_web:
+    dependency: transitive
+    description:
+      name: file_selector_web
+      sha256: "73181fbc5257776d8ecaa6a94ab3c8e920ad143b9132a6d984a9271dfc6928d3"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.9.5"
   file_selector_windows:
     dependency: transitive
     description:

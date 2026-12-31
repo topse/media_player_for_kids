@@ -86,11 +86,10 @@ void installGlobalErrorHandlers() {
 }
 
 /// Public entry point for code that catches an error itself but still wants it
-/// surfaced on screen. Use this where an exception would otherwise be
-/// **swallowed** by a library `try/catch` (notably `DbStateProxyWidget`'s
-/// `onLogin` handler, which eats throws and renders its child against a
-/// half-initialised app — the original "black screen" cause) or where it fires
-/// before `runApp()` and so never reaches a mounted overlay.
+/// surfaced on screen. Use this where an exception would otherwise be caught by
+/// a library `try/catch` that does not show the stack trace (notably
+/// `DbStateProxyWidget`'s `onLogin` handler, which shows only the message) or
+/// where it fires before `runApp()` and so never reaches a mounted overlay.
 void reportAppError(Object error, StackTrace? stack, {String? context}) {
   _publish(
     summary: error.toString(),

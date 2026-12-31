@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared/shared.dart';
 import 'package:watch_it/watch_it.dart';
 
+import 'login_failure_message.dart';
 import 'login_profile.dart';
 import 'login_profile_store.dart';
 
@@ -80,6 +81,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _login(LoginProfile profile) async {
+    final l10n = SharedL10n.of(context);
     setState(() {
       _isLoggingIn = true;
       _errorMessage = null;
@@ -88,44 +90,22 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final server = di<DartCouchServer>() as HttpDartCouchServer;
 
-      // Must be in a loginable state
-      final state = server.connectionState.value;
-      if (state == DartCouchConnectionState.connected ||
-          state == DartCouchConnectionState.loggingIn) {
-        await server.logout();
-      }
-
-      final result = await server.login(
+      final result = await loginAfresh(
+        server,
         profile.url,
         profile.username,
         profile.password,
       );
 
-      if (result == null) {
-        // Network error
-        const message = 'Network error. Please check your connection.';
+      if (result == null || !result.success) {
+        final message = loginFailureMessage(l10n, result);
         setState(() {
           _errorMessage = message;
           _isLoggingIn = false;
         });
-        if (mounted && _stage == _Stage.profileList) {
+        if (message != null && mounted && _stage == _Stage.profileList) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text(message)),
-          );
-        }
-        return;
-      }
-
-      if (server.connectionState.value ==
-          DartCouchConnectionState.wrongCredentials) {
-        const message = 'Login failed. Please check your credentials.';
-        setState(() {
-          _errorMessage = message;
-          _isLoggingIn = false;
-        });
-        if (mounted && _stage == _Stage.profileList) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text(message)),
+            SnackBar(content: Text(message)),
           );
         }
         return;

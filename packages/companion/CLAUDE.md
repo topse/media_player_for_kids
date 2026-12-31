@@ -41,10 +41,15 @@ The companion must be able to play audio locally for preview (independent of the
 - Drag-and-drop import of audio files into a folder or item.
 - Loudness is measured (LUFS) at import time and stored on the track so the player can normalize without re-scanning.
 - Cover images must be importable and attached to either items or individual tracks.
+- A running import can be cancelled. Cancelling affects only the item currently being imported: completed items stay, and nothing of the current one remains.
+- The item document is written **last**, after all its tracks. It is the commit point: a cancelled or failed import never leaves a half-filled item that replicates to the player. A storage error on one track therefore rolls back the whole item; only files that are unusable in themselves (unsupported, empty, unreadable) are skipped and reported. Don't create the item up front.
+- Before the commit the import verifies that all of the item's tracks still exist, because another companion's login repair takes uncommitted tracks for orphans. A missing track counts as a storage error.
+- Recoding and loudness scanning run in parallel on at most half the CPU cores; storing stays sequential in input order, so only one file is held in memory.
 
 ### 3. Visibility scheduling
 
 - Each item / folder may carry `fromDateTime` and `toDateTime` to restrict when it is visible to the child. The companion edits these; the player honors them (unless `ignoreDateSettings` is set on the player side).
+- The automatic cleanup may only remove a passed `fromDateTime`. `toDateTime` is never cleaned up: after it has passed it is what keeps the content hidden, so only the parent may remove it.
 
 ### 4. Hearing constraint editor (Hörregeln)
 
@@ -61,6 +66,8 @@ The companion provides the **only** UI for authoring `HearingConstraint` trees. 
 - The companion is the **sole writer** of the `global-constraints` document (type `GlobalConstraints`); the player only reads and subscribes.
 - The global constraint uses the same `HearingConstraint` DSL.
 - The UI must communicate that the global constraint stacks **most-restrictively** with per-item / per-folder constraints — i.e. blocking on either side blocks playback.
+
+- The holiday calendar (`holiday-calendar`, "Ferien & Feiertage") is likewise written only by the companion, by `.ics` file import or manual entry. Fetching from a CalDAV/WebCal server, general recurrence rules and per-kid calendars are deliberately out of scope. Semantics: root `CLAUDE.md`, "Holiday Calendar".
 
 ### 6. Listening statistics
 
@@ -86,13 +93,15 @@ The companion provides the **only** UI for authoring `HearingConstraint` trees. 
 Entry points for the major concerns above. Each file's responsibilities are documented in its own file-level docstring — keep details there, not here.
 
 - `lib/main.dart` — app bootstrap, DI.
-- `lib/login_screen.dart`, `lib/login_profile*.dart` — login and saved profiles.
+- `lib/login_screen.dart`, `lib/login_profile*.dart`, `lib/login_failure_message.dart` — login, saved profiles and login error texts.
 - `lib/my_home_page.dart`, `lib/split_view.dart` — top-level shell and tree/detail split.
 - `lib/media_folder_detail.dart`, `lib/media_item_detail.dart`, `lib/media_*_dialog.dart` — per-folder / per-item editing UI.
-- `lib/audio_import_util.dart`, `lib/loudness_scanner.dart`, `lib/loudness_batch_scanner.dart` — drag-and-drop import and LUFS scanning.
+- `lib/audio_import_util.dart`, `lib/import_pipeline.dart`, `lib/import_cancel_token.dart`, `lib/loudness_scanner.dart`, `lib/loudness_batch_scanner.dart` — drag-and-drop import and LUFS scanning.
 - `lib/constraint_editor.dart` — visual constraint editor (template + advanced mode + inherited import).
 - `lib/constraint_templates.dart` — the pre-built constraint templates.
 - `lib/media_base_header.dart` — item / folder header, including the inherited-constraint indicator.
+- `lib/cover_image.dart` — cover image validation and adopting a child's cover for its folder.
 - `lib/global_constraint_page.dart` — global constraint authoring UI.
+- `lib/holiday_calendar_page.dart`, `lib/ics_import.dart` — holiday calendar page and `.ics` parsing.
 - `lib/audio_player_service.dart`, `lib/audio_playback_controls.dart` — local audio preview.
 - `lib/db_repair.dart` — admin / maintenance database utilities.

@@ -59,6 +59,12 @@ class ConstraintDescriptionGenerator {
   }
 
   String _describeDayOfWeek(DayOfWeekConstraint c) {
+    if (!c.includeHolidays) return _describeWeekdays(c);
+    if (c.allowedDays.isEmpty) return loc.constraintDayOfWeekHolidaysOnly;
+    return loc.constraintDayOfWeekPlusHolidays(_describeWeekdays(c));
+  }
+
+  String _describeWeekdays(DayOfWeekConstraint c) {
     final sorted = [...c.allowedDays]..sort();
     if (sorted.length == 5 &&
         sorted.first == 1 &&

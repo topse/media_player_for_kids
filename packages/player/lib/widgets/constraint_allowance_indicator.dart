@@ -65,7 +65,7 @@ class _ConstraintAllowanceIndicatorState
     final statsService = di<HearingStatsService>();
     final globalConstraint = statsService.globalConstraint;
 
-    const evaluator = ConstraintEvaluator();
+    final evaluator = statsService.evaluator;
     final item = widget.item;
     final allDocuments = widget.allDocuments;
     if (item != null && allDocuments != null) {

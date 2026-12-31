@@ -6,14 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:logging/logging.dart';
 import 'package:player/admin/admin_override_service.dart';
+import 'package:player/allowance_enforcer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:player/audio_player_service.dart';
+import 'package:player/close_route.dart';
 import 'package:player/hearing_stats_service.dart';
 import 'package:player/play_position_service.dart';
+import 'package:player/track_loader.dart';
 import 'package:player/widgets/media_app_bar.dart';
+import 'package:player/widgets/player_body_layout.dart';
 import 'package:shared/models/datatypes.dart' as models;
 import 'package:shared/shared.dart'
-    show ConstraintEvaluator, ConstraintStatus, MediaBaseIcon, SharedL10n;
+    show ConstraintStatus, MediaBaseIcon, SharedL10n;
 import 'package:watch_it/watch_it.dart';
 
 final _log = Logger('media_player_page');
@@ -26,7 +30,7 @@ final _log = Logger('media_player_page');
 /// - **Constraint gate (hard).** Before loading audio, evaluates the item's
 ///   nearest-wins constraint *and* the global constraint. A blocked result
 ///   pops the page immediately, with no audio loaded and no stats recorded.
-/// - **Mid-playback enforcement.** Schedules a [Timer] for the smaller of
+/// - **Mid-playback enforcement.** [AllowanceEnforcer] times the smaller of
 ///   the per-item and global remaining allowance. On expiry, allows the kid
 ///   to finish if the remaining item time is within the admin-configured
 ///   grace period; otherwise stops and pops the page.
@@ -63,6 +67,12 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   bool _completedNaturally = false;
   int _totalItemDurationMs = 0;
 
+  /// True once this page recorded its play start. Before that the singletons
+  /// (audio queue, hearing stats) still hold what was played earlier, which
+  /// must not count for this item: the page may close without ever playing
+  /// (blocked, unreadable file, backed out while loading).
+  bool _sessionStarted = false;
+
   /// Cumulative start time (ms) of each track within the audiobook, so the
   /// audiobook slider can map a global position to a (track, local-position)
   /// pair and paint chapter markers at the file boundaries.
@@ -75,7 +85,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   /// otherwise seeking on every drag tick fights the position stream and the
   /// thumb feels sticky.
   double? _audiobookDragMs;
-  Timer? _allowanceTimer;
+  late final AllowanceEnforcer _allowance;
   StreamSubscription<ProcessingState>? _completionSub;
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<Duration>? _positionSub;
@@ -86,11 +96,20 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     super.initState();
     _liveDocuments = Map.of(widget.allDocuments);
     WidgetsBinding.instance.addObserver(this);
-    // No HearingStatsService listener — the [useView] subscription set up
-    // in [_initAudioAndPlay] already fires on external playlog and
-    // global-constraint sync, which is the only case where a mid-play
-    // re-evaluation is needed. Local record events (start/seek/stop)
-    // schedule the allowance timer inline at their call sites.
+    // Listens to HearingStatsService: rule and play log changes are not part
+    // of the [useView] subscription below, which only reports catalog changes.
+    _allowance = AllowanceEnforcer(
+      stats: di<HearingStatsService>(),
+      remainingAllowanceMs: _remainingAllowanceMs,
+      isPlaying: () =>
+          mounted &&
+          !_completedNaturally &&
+          !_isLoading &&
+          _audioService.player.playing,
+      mayFinish: _mayFinish,
+      closePlayer: _closeOnAllowanceExpired,
+      stopAudio: () => _audioService.stop(),
+    );
     _initAudioAndPlay();
   }
 
@@ -104,6 +123,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   /// the item while the kid was listening, in which case the captured
   /// `widget.item._rev` is stale and the put would fail with 409.
   void _clearNewFlagIfThresholdMet() {
+    if (!_sessionStarted) return;
     if (!di<HearingStatsService>().meetsMinimumPlayThreshold()) return;
     final current = _liveDocuments[widget.item.id!] ?? widget.item;
     if (current is! models.MediaItem || !current.isNew) return;
@@ -148,7 +168,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   /// Near-end detection still overrides the gate so that finishing within
   /// 30 s of the last track always marks the item as done.
   void _saveCurrentPosition() {
-    if (!widget.item.isAudioBook) return;
+    if (!_sessionStarted || !widget.item.isAudioBook) return;
     if (!_audioIsForOurItem()) return;
     final svc = di<PlayPositionService>();
     final itemId = widget.item.id!;
@@ -199,7 +219,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   void _onUserSeek() {
     _saveCurrentPosition();
     di<HearingStatsService>().recordSeek(widget.item.id!);
-    _scheduleAllowanceTimer();
+    _allowance.schedule();
   }
 
   /// True when the singleton player has run our (non-repeating) playlist to
@@ -227,7 +247,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     if (!mounted || _completedNaturally) return;
     _log.info('playlist complete — stopping and closing player');
     _completedNaturally = true;
-    _allowanceTimer?.cancel();
+    _allowance.cancel();
     di<HearingStatsService>().recordPlayCompletion(widget.item.id!);
     _clearNewFlagIfThresholdMet();
     if (widget.item.isAudioBook) {
@@ -240,7 +260,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     // internally, which could trigger auto-advance on the singleton player
     // while the page dismiss animation is still running.
     _audioService.stop();
-    Navigator.of(context).pop();
+    closeOwnRoute(context);
   }
 
   @override
@@ -296,7 +316,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     // The grid overlay is only a UX hint; this is the real enforcement.
     if (!di<AdminOverrideService>().ignoreConstraints) {
       final statsService = di<HearingStatsService>();
-      final result = const ConstraintEvaluator().effectiveEvaluation(
+      final result = statsService.evaluator.effectiveEvaluation(
         item: widget.item,
         allDocuments: widget.allDocuments,
         statsLookup: statsService.statsFor,
@@ -326,48 +346,23 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
           };
           if (_isItemOrAncestorHidden(widget.item.id!, byId)) {
             _audioService.stop();
-            Navigator.of(context).pop();
+            closeOwnRoute(context);
             return;
           }
           _liveDocuments = byId;
-          _reevaluateConstraintIfPlaying();
+          _allowance.reevaluate();
         });
 
     // Load all audio attachments from CouchDB into memory
-    final db = di<DartCouchDb>();
-    final tracks = <AudioTrack>[];
-
-    for (int i = 0; i < widget.item.media.length; ++i) {
-      final media = widget.item.media[i];
-      final data = await db.getAttachmentAsReadonlyFile(
-        media.attachmentId,
-        models.MediaTrack.audioAttachmentName,
-      );
-      if (data != null) {
-        // Determine content type from the attachment info
-        //final attachmentInfo = widget.item.attachments?[media.attachmentId];
-        //final contentType = attachmentInfo?.contentType;
-
-        tracks.add(
-          AudioTrack(
-            id: media.attachmentId,
-            source: AudioSource.file(data),
-            //source: DartCouchDbAttachmentAudioSource(
-            //  docId: widget.item.id!,
-            //  attachmentId: media.attachmentId,
-            //  contentType: contentType!,
-            //  debugString: media.title
-            //),
-            title: media.title,
-            album: media.album,
-            artist: media.artist,
-            lufs: media.lufs,
-          ),
-        );
-      }
-    }
+    final tracks = await loadTracks(di<DartCouchDb>(), widget.item);
 
     if (!mounted) {
+      return;
+    }
+
+    // An unreadable audio file: close before anything is recorded.
+    if (tracks == null) {
+      closeOwnRoute(context);
       return;
     }
 
@@ -399,6 +394,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
         totalItemDurationMs: _totalItemDurationMs,
         itemTitle: widget.item.name,
       );
+      _sessionStarted = true;
 
       await _audioService.loadAndPlay(
         tracks,
@@ -419,20 +415,20 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     _audioService.onBeforeUserSeek = _onUserSeek;
 
     // Schedule mid-playback constraint enforcement.
-    _scheduleAllowanceTimer();
+    _allowance.schedule();
 
     // Save position whenever playback is paused (covers app-kill-while-paused).
     // On resume, reschedule the allowance timer with updated stats.
     _playingSub = _audioService.player.playingStream.listen((playing) {
       if (!playing) {
-        _allowanceTimer?.cancel();
+        _allowance.cancel();
         di<HearingStatsService>().persistActiveSession();
         if (widget.item.isAudioBook && !_completedNaturally) {
           _saveCurrentPosition();
         }
       } else {
         // Resumed — recalculate allowance from current stats.
-        _scheduleAllowanceTimer();
+        _allowance.schedule();
       }
     });
 
@@ -451,55 +447,27 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     });
   }
 
-  // ── Allowance timer ────────────────────────────────────────────────────────
+  // ── Allowance ──────────────────────────────────────────────────────────────
 
-  /// Computes remaining allowance from constraints and schedules a timer
-  /// that stops playback when the allowance runs out.
-  /// Skipped when admin overrides are active or item is on repeat.
-  void _scheduleAllowanceTimer() {
-    _allowanceTimer?.cancel();
-    _allowanceTimer = null;
-
-    if (di<AdminOverrideService>().ignoreConstraints) return;
+  /// Remaining allowance from the constraints, `null` when nothing limits the
+  /// time or the admin override is active.
+  ///
+  /// Rules that only limit starting (a play count, weekdays or a date range on
+  /// its own) have no time budget and do not stop running playback. Stopping is
+  /// for duration and time of day, and for AND/OR combinations that are
+  /// blocked; the title that took the last folder-item slot is not one.
+  int? _remainingAllowanceMs() {
+    if (di<AdminOverrideService>().ignoreConstraints) return null;
 
     final statsService = di<HearingStatsService>();
-    final allowanceMs = const ConstraintEvaluator().effectiveRemainingAllowance(
+    return statsService.evaluator.effectiveRemainingAllowance(
       item: widget.item,
       allDocuments: _liveDocuments,
       statsLookup: statsService.statsFor,
       globalConstraint: statsService.globalConstraint,
       globalStats: statsService.globalStats(),
+      runningItemId: widget.item.id,
     );
-
-    if (allowanceMs == null || allowanceMs <= 0) {
-      if (allowanceMs != null && allowanceMs <= 0) {
-        // Already exceeded — check grace period immediately.
-        _onAllowanceExpired();
-      }
-      return;
-    }
-
-    _log.info('Allowance timer: ${allowanceMs}ms remaining');
-    _allowanceTimer = Timer(Duration(milliseconds: allowanceMs), () {
-      _onAllowanceExpired();
-    });
-  }
-
-  /// Re-evaluates time-based constraints against live documents and current
-  /// stats, then reschedules the allowance timer.
-  ///
-  /// Deliberately does NOT check [PlayCountConstraint] or similar gate-only
-  /// constraints: once a play has passed the gate check, count-based limits
-  /// must not interrupt it mid-play. Only [PlayDurationConstraint] and
-  /// [TimeOfDayConstraint] can end an ongoing session — and those are already
-  /// handled inside [_scheduleAllowanceTimer] via [remainingAllowanceWithAncestors].
-  ///
-  /// No-op when paused, not yet playing, or overrides are active.
-  void _reevaluateConstraintIfPlaying() {
-    if (!mounted || _completedNaturally || _isLoading) return;
-    if (!_audioService.player.playing) return;
-    if (di<AdminOverrideService>().ignoreConstraints) return;
-    _scheduleAllowanceTimer();
   }
 
   List<int> _computeCumulativeTrackStarts() {
@@ -555,9 +523,8 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
     return remaining < 0 ? 0 : remaining;
   }
 
-  void _onAllowanceExpired() {
-    if (!mounted || _completedNaturally) return;
-
+  /// Whether the kid may finish the item although the allowance is used up.
+  bool _mayFinish() {
     // Grace period: if remaining playback to the end of the playlist is
     // within the configured threshold, allow the child to finish rather
     // than cutting off near the end.
@@ -584,22 +551,24 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
         '(${remainingItemMs}ms remaining of ${_totalItemDurationMs}ms) '
         '— allowing completion',
       );
-      return;
+      return true;
     }
+    return false;
+  }
+
+  void _closeOnAllowanceExpired() {
+    if (!mounted || _completedNaturally) return;
 
     _log.info('Allowance expired — stopping playback');
-    _completedNaturally = false;
     di<HearingStatsService>().recordPlayStop(widget.item.id!);
     if (widget.item.isAudioBook) {
       _saveCurrentPosition();
     }
     _audioService.stop();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(SharedL10n.of(context).playerListeningTimeUp)),
-      );
-      Navigator.of(context).pop();
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(SharedL10n.of(context).playerListeningTimeUp)),
+    );
+    closeOwnRoute(context);
   }
 
   String _formatDuration(Duration d) {
@@ -615,7 +584,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _allowanceTimer?.cancel();
+    _allowance.dispose();
     _completionSub?.cancel();
     _playingSub?.cancel();
     _positionSub?.cancel();
@@ -651,280 +620,259 @@ class _MediaPlayerPageState extends State<MediaPlayerPage>
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                // Cover image
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Center(
-                      child: AspectRatio(
-                        aspectRatio: 1.0,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: Colors.grey[300],
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: widget.item.showTrackCoverRatherThanItemCover
-                              ? StreamBuilder<int?>(
-                                  stream:
-                                      _audioService.player.currentIndexStream,
-                                  builder: (context, snapshot) {
-                                    final index = snapshot.data ?? 0;
-                                    final tracks = _audioService.tracks;
-                                    final trackDocId = index < tracks.length
-                                        ? tracks[index].id
-                                        : null;
-                                    if (trackDocId == null) {
-                                      return MediaBaseIcon(
-                                        media: widget.item,
-                                        iconSize: 96,
-                                      );
-                                    }
-                                    return _TrackCoverImage(
-                                      key: ValueKey(trackDocId),
-                                      trackDocId: trackDocId,
-                                      fallbackItem: widget.item,
-                                    );
-                                  },
-                                )
-                              : MediaBaseIcon(media: widget.item, iconSize: 96),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+          : PlayerBodyLayout(
+              cover: _buildCover(),
+              trackInfo: _buildTrackInfo(),
+              progress: _buildProgress(),
+              skipPrevious: hasMultipleTracks
+                  ? _buildSkipButton(next: false)
+                  : null,
+              skipNext: hasMultipleTracks ? _buildSkipButton(next: true) : null,
+              playButton: _buildPlayButton(),
+            ),
+    );
+  }
 
-                // Track title
-                StreamBuilder<int?>(
-                  stream: _audioService.player.currentIndexStream,
-                  builder: (context, snapshot) {
-                    final index = snapshot.data ?? 0;
-                    final tracks = _audioService.tracks;
-                    final track = index < tracks.length ? tracks[index] : null;
+  Widget _buildCover() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.grey[300],
+        borderRadius: BorderRadius.circular(16),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: widget.item.showTrackCoverRatherThanItemCover
+          ? StreamBuilder<int?>(
+              stream: _audioService.player.currentIndexStream,
+              builder: (context, snapshot) {
+                final index = snapshot.data ?? 0;
+                final tracks = _audioService.tracks;
+                final trackDocId = index < tracks.length
+                    ? tracks[index].id
+                    : null;
+                if (trackDocId == null) {
+                  return MediaBaseIcon(media: widget.item, iconSize: 96);
+                }
+                return _TrackCoverImage(
+                  key: ValueKey(trackDocId),
+                  trackDocId: trackDocId,
+                  fallbackItem: widget.item,
+                );
+              },
+            )
+          : MediaBaseIcon(media: widget.item, iconSize: 96),
+    );
+  }
 
-                    return Column(
-                      children: [
-                        if (track != null)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 24.0,
-                            ),
-                            child: Text(
-                              track.title,
-                              style: Theme.of(context).textTheme.titleLarge,
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        if (hasMultipleTracks)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4.0),
-                            child: Text(
-                              'Track ${index + 1} of ${widget.item.media.length}',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
+  /// Track title and, for multi-track items, the "Track x of y" line.
+  Widget _buildTrackInfo() {
+    final hasMultipleTracks = widget.item.media.length > 1;
 
-                const SizedBox(height: 16),
+    // Rotation recreates this subtree without rebuilding the page. The Builder
+    // makes initialData current then; otherwise one frame shows track 1.
+    return Builder(
+      builder: (_) => StreamBuilder<int?>(
+        stream: _audioService.player.currentIndexStream,
+        initialData: _audioService.player.currentIndex,
+        builder: (context, snapshot) {
+          final index = snapshot.data ?? 0;
+          final tracks = _audioService.tracks;
+          final track = index < tracks.length ? tracks[index] : null;
 
-                // Progress bar with skip buttons
+          return Column(
+            children: [
+              if (track != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24.0),
-                  child: StreamBuilder<int?>(
-                    stream: _audioService.player.currentIndexStream,
-                    builder: (context, indexSnapshot) {
-                      // Use just_audio's nextIndex / previousIndex rather than
-                      // comparing currentIndex against the source-list length.
-                      // These getters return null when there is no next/previous
-                      // track given the *current shuffle order* and loop mode,
-                      // which is the correct signal to disable the buttons.
-                      final hasPrevious =
-                          _audioService.player.previousIndex != null;
-                      final hasNext = _audioService.player.nextIndex != null;
-
-                      return Row(
-                        children: [
-                          if (hasMultipleTracks)
-                            IconButton(
-                              icon: const Icon(Icons.skip_previous),
-                              iconSize: 36,
-                              // Seek bookkeeping runs via onBeforeUserSeek.
-                              onPressed: hasPrevious
-                                  ? () => _audioService.skipToPrevious()
-                                  : null,
-                            ),
-                          Expanded(
-                            child: StreamBuilder<Duration>(
-                              stream: _audioService.player.positionStream,
-                              builder: (context, posSnapshot) {
-                                final position =
-                                    posSnapshot.data ?? Duration.zero;
-                                // Audiobooks: one global slider spanning the
-                                // whole item, with chapter markers at file
-                                // boundaries. Other items: per-track slider.
-                                if (widget.item.isAudioBook &&
-                                    hasMultipleTracks &&
-                                    _totalItemDurationMs > 0) {
-                                  final idx =
-                                      indexSnapshot.data ??
-                                      _audioService.player.currentIndex ??
-                                      0;
-                                  final safeIdx = idx.clamp(
-                                    0,
-                                    _cumulativeTrackStartsMs.length - 1,
-                                  );
-                                  final playheadMs =
-                                      (_cumulativeTrackStartsMs[safeIdx] +
-                                              position.inMilliseconds)
-                                          .clamp(0, _totalItemDurationMs)
-                                          .toDouble();
-                                  final maxMs = _totalItemDurationMs.toDouble();
-                                  // While dragging, the slider follows the
-                                  // finger; otherwise it follows the audio.
-                                  final sliderValue =
-                                      (_audiobookDragMs ?? playheadMs).clamp(
-                                        0.0,
-                                        maxMs,
-                                      );
-                                  final displayMs = sliderValue.toInt();
-
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SliderTheme(
-                                        data: SliderTheme.of(context).copyWith(
-                                          trackShape: _ChapterMarkerTrackShape(
-                                            chapterFractions:
-                                                _chapterFractions(),
-                                          ),
-                                        ),
-                                        child: Slider(
-                                          value: sliderValue,
-                                          min: 0.0,
-                                          max: maxMs,
-                                          onChangeStart: (value) {
-                                            setState(() {
-                                              _audiobookDragMs = value;
-                                            });
-                                          },
-                                          onChanged: (value) {
-                                            setState(() {
-                                              _audiobookDragMs = value;
-                                            });
-                                          },
-                                          onChangeEnd: (value) {
-                                            // _seekGlobalMs seeks via
-                                            // player.seek directly (needs a
-                                            // track index), bypassing the
-                                            // handler hook — run the seek
-                                            // bookkeeping explicitly.
-                                            _onUserSeek();
-                                            _seekGlobalMs(value.toInt());
-                                            setState(() {
-                                              _audiobookDragMs = null;
-                                            });
-                                          },
-                                        ),
-                                      ),
-                                      Text(
-                                        '${_formatDuration(Duration(milliseconds: displayMs))} / ${_formatDuration(Duration(milliseconds: _totalItemDurationMs))}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall,
-                                      ),
-                                    ],
-                                  );
-                                }
-
-                                final duration =
-                                    _audioService.player.duration ??
-                                    Duration.zero;
-                                final maxSeconds = duration.inMilliseconds > 0
-                                    ? duration.inMilliseconds.toDouble()
-                                    : 1.0;
-
-                                return Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Slider(
-                                      value: position.inMilliseconds
-                                          .toDouble()
-                                          .clamp(0.0, maxSeconds),
-                                      min: 0.0,
-                                      max: maxSeconds,
-                                      onChanged: (value) {
-                                        // Fires onBeforeUserSeek per drag
-                                        // tick; after the first recordSeek
-                                        // the segment is 0 ms, so further
-                                        // ticks can't pass the threshold.
-                                        _audioService.seek(
-                                          Duration(milliseconds: value.toInt()),
-                                        );
-                                      },
-                                    ),
-                                    Text(
-                                      '${_formatDuration(position)} / ${_formatDuration(duration)}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall,
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                          if (hasMultipleTracks)
-                            IconButton(
-                              icon: const Icon(Icons.skip_next),
-                              iconSize: 36,
-                              onPressed: hasNext
-                                  ? () => _audioService.skipToNext()
-                                  : null,
-                            ),
-                        ],
-                      );
-                    },
+                  child: Text(
+                    track.title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+              if (hasMultipleTracks)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4.0),
+                  child: Text(
+                    'Track ${index + 1} of ${widget.item.media.length}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
-                // Play/pause button
-                SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 32.0),
-                    child: StreamBuilder<PlayerState>(
-                      stream: _audioService.player.playerStateStream,
-                      builder: (context, snapshot) {
-                        final playing = snapshot.data?.playing ?? false;
+  /// Slider and time text.
+  Widget _buildProgress() {
+    final hasMultipleTracks = widget.item.media.length > 1;
 
-                        return IconButton(
-                          icon: Icon(
-                            playing
-                                ? Icons.pause_circle_filled
-                                : Icons.play_circle_filled,
-                          ),
-                          iconSize: 72,
-                          onPressed: () {
-                            if (playing) {
-                              _audioService.pause();
-                            } else {
-                              _audioService.play();
-                            }
-                          },
-                        );
+    return StreamBuilder<int?>(
+      stream: _audioService.player.currentIndexStream,
+      builder: (context, indexSnapshot) {
+        return StreamBuilder<Duration>(
+          stream: _audioService.player.positionStream,
+          builder: (context, posSnapshot) {
+            final position = posSnapshot.data ?? Duration.zero;
+            // Audiobooks: one global slider spanning the
+            // whole item, with chapter markers at file
+            // boundaries. Other items: per-track slider.
+            if (widget.item.isAudioBook &&
+                hasMultipleTracks &&
+                _totalItemDurationMs > 0) {
+              final idx =
+                  indexSnapshot.data ?? _audioService.player.currentIndex ?? 0;
+              final safeIdx = idx.clamp(0, _cumulativeTrackStartsMs.length - 1);
+              final playheadMs =
+                  (_cumulativeTrackStartsMs[safeIdx] + position.inMilliseconds)
+                      .clamp(0, _totalItemDurationMs)
+                      .toDouble();
+              final maxMs = _totalItemDurationMs.toDouble();
+              // While dragging, the slider follows the
+              // finger; otherwise it follows the audio.
+              final sliderValue = (_audiobookDragMs ?? playheadMs).clamp(
+                0.0,
+                maxMs,
+              );
+              final displayMs = sliderValue.toInt();
+
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackShape: _ChapterMarkerTrackShape(
+                        chapterFractions: _chapterFractions(),
+                      ),
+                    ),
+                    child: Slider(
+                      value: sliderValue,
+                      min: 0.0,
+                      max: maxMs,
+                      onChangeStart: (value) {
+                        setState(() {
+                          _audiobookDragMs = value;
+                        });
+                      },
+                      onChanged: (value) {
+                        setState(() {
+                          _audiobookDragMs = value;
+                        });
+                      },
+                      onChangeEnd: (value) {
+                        // _seekGlobalMs seeks via
+                        // player.seek directly (needs a
+                        // track index), bypassing the
+                        // handler hook — run the seek
+                        // bookkeeping explicitly.
+                        _onUserSeek();
+                        _seekGlobalMs(value.toInt());
+                        setState(() {
+                          _audiobookDragMs = null;
+                        });
                       },
                     ),
                   ),
+                  Text(
+                    '${_formatDuration(Duration(milliseconds: displayMs))} / ${_formatDuration(Duration(milliseconds: _totalItemDurationMs))}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              );
+            }
+
+            final duration = _audioService.player.duration ?? Duration.zero;
+            final maxSeconds = duration.inMilliseconds > 0
+                ? duration.inMilliseconds.toDouble()
+                : 1.0;
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Slider(
+                  value: position.inMilliseconds.toDouble().clamp(
+                    0.0,
+                    maxSeconds,
+                  ),
+                  min: 0.0,
+                  max: maxSeconds,
+                  onChanged: (value) {
+                    // Fires onBeforeUserSeek per drag
+                    // tick; after the first recordSeek
+                    // the segment is 0 ms, so further
+                    // ticks can't pass the threshold.
+                    _audioService.seek(Duration(milliseconds: value.toInt()));
+                  },
+                ),
+                Text(
+                  '${_formatDuration(position)} / ${_formatDuration(duration)}',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildSkipButton({required bool next}) {
+    return StreamBuilder<int?>(
+      stream: _audioService.player.currentIndexStream,
+      builder: (context, indexSnapshot) {
+        // Use just_audio's nextIndex / previousIndex rather than
+        // comparing currentIndex against the source-list length.
+        // These getters return null when there is no next/previous
+        // track given the *current shuffle order* and loop mode,
+        // which is the correct signal to disable the buttons.
+        final hasPrevious = _audioService.player.previousIndex != null;
+        final hasNext = _audioService.player.nextIndex != null;
+
+        if (next) {
+          return IconButton(
+            icon: const Icon(Icons.skip_next),
+            iconSize: 36,
+            onPressed: hasNext ? () => _audioService.skipToNext() : null,
+          );
+        }
+        return IconButton(
+          icon: const Icon(Icons.skip_previous),
+          iconSize: 36,
+          // Seek bookkeeping runs via onBeforeUserSeek.
+          onPressed: hasPrevious ? () => _audioService.skipToPrevious() : null,
+        );
+      },
+    );
+  }
+
+  Widget _buildPlayButton() {
+    // Rotation recreates this subtree without rebuilding the page. The Builder
+    // makes initialData current then; otherwise one frame shows "play".
+    return Builder(
+      builder: (_) => StreamBuilder<PlayerState>(
+        stream: _audioService.player.playerStateStream,
+        initialData: _audioService.player.playerState,
+        builder: (context, snapshot) {
+          final playing = snapshot.data?.playing ?? false;
+
+          return IconButton(
+            icon: Icon(
+              playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
             ),
+            iconSize: 72,
+            onPressed: () {
+              if (playing) {
+                _audioService.pause();
+              } else {
+                _audioService.play();
+              }
+            },
+          );
+        },
+      ),
     );
   }
 }

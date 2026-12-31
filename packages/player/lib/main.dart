@@ -12,6 +12,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:player/directory_view.dart';
 import 'package:player/error_overlay.dart';
 import 'package:player/device_profile_gate.dart';
+import 'package:player/login_bootstrap.dart';
+import 'package:player/replication_error.dart';
 
 import 'package:player/admin/admin_override_service.dart';
 import 'package:player/audio_player_service.dart';
@@ -146,9 +148,16 @@ class MainApp extends StatefulWidget {
 class _MainAppState extends State<MainApp> {
   OfflineFirstServerLifecycleObserver? _lifecycleObserver;
 
+  /// Writes play time whose write was given up after its session had ended,
+  /// when no player page is left to do it.
+  late final AppLifecycleListener _persistOnLeave;
+
   @override
   void initState() {
     super.initState();
+    _persistOnLeave = AppLifecycleListener(
+      onInactive: () => di<HearingStatsService>().persistActiveSession(),
+    );
     // No pause/resume lifecycle handling for HttpDartCouchServer (useHttp
     // debug mode) — there's no local replica to pause/resume.
     final server = di<DartCouchServer>();
@@ -165,6 +174,7 @@ class _MainAppState extends State<MainApp> {
     if (observer != null) {
       WidgetsBinding.instance.removeObserver(observer);
     }
+    _persistOnLeave.dispose();
     super.dispose();
   }
 
@@ -204,48 +214,22 @@ class _MainAppState extends State<MainApp> {
                   databaseFileNamePrefix: 'media_player_for_kids_companion',
                   credentialsManager: MyCredentialsManager(),
                   onLogin: () async {
-                    // DbStateProxyWidget swallows any exception thrown here
-                    // (see _handleLogin's try/catch) and then renders the child
-                    // against a half-initialised DI graph — the original black
-                    // screen. Surface the error on-device before rethrowing so
-                    // it becomes a visible red panel instead.
+                    // DbStateProxyWidget holds the child back and shows an
+                    // error screen with Retry when this throws. The report
+                    // adds the stack trace, which is not reachable otherwise
+                    // on the target device.
                     try {
-                      final db = await server.db(
-                        DartCouchDb.usernameToDbName(
-                          (server is OfflineFirstServer
-                              ? server.username
-                              : server is HttpDartCouchServer
-                              ? server.username
-                              : null)!,
+                      await bootstrapLogin(
+                        () => server.db(
+                          DartCouchDb.usernameToDbName(
+                            (server is OfflineFirstServer
+                                ? server.username
+                                : server is HttpDartCouchServer
+                                ? server.username
+                                : null)!,
+                          ),
                         ),
                       );
-                      if (db != null) {
-                        di.registerSingleton<DartCouchDb>(db);
-                        // Central per-document store backing PlayPositionService
-                        // and HearingStatsService (rev-safe, coalesced writes).
-                        di.registerSingleton<DocStore>(
-                          DocStore(CouchDocDb(db)),
-                        );
-
-                        // Device profile: if this device has a complete one,
-                        // start the per-device services right away. Otherwise
-                        // DeviceProfileGate lets the parent choose and
-                        // ProfileSyncGate starts them once an adopted
-                        // profile's docs have arrived.
-                        if (deviceProfileReady()) {
-                          await initDeviceServices(
-                            di<SharedPreferencesWithCache>().getString(
-                              kDeviceUuidPrefKey,
-                            )!,
-                          );
-                        }
-                      } else {
-                        di.unregister<DartCouchDb>();
-                        if (di.isRegistered<DocStore>()) {
-                          di<DocStore>().dispose();
-                          di.unregister<DocStore>();
-                        }
-                      }
                     } catch (e, st) {
                       reportAppError(
                         e,
@@ -260,16 +244,20 @@ class _MainAppState extends State<MainApp> {
                   // sync screen, then the wait for an adopted profile's docs.
                   // The sync screen must come before ProfileSyncGate: the
                   // adopted docs arrive as part of the (long) initial sync,
-                  // and only the sync screen shows real progress and errors
-                  // (e.g. disk full) — the gate alone sat at "0 of 4".
+                  // and only the sync screen shows real progress — the gate
+                  // alone sat at "0 of 4". It does not show errors such as a
+                  // full disk (it says "waiting for network" then), hence
+                  // the banner around it.
                   child: DeviceProfileGate(
                     child: server is OfflineFirstServer
-                        ? ReplicationStateProxyWidget(
-                            server: server,
-                            waitForUsersDatabase: true,
-                            keepScreenOn: true,
-                            child: const ProfileSyncGate(
-                              child: DirectoryView(),
+                        ? ReplicationErrorBanner(
+                            child: ReplicationStateProxyWidget(
+                              server: server,
+                              waitForUsersDatabase: true,
+                              keepScreenOn: true,
+                              child: const ProfileSyncGate(
+                                child: DirectoryView(),
+                              ),
                             ),
                           )
                         : const ProfileSyncGate(child: DirectoryView()),

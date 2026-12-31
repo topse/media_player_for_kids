@@ -18,6 +18,7 @@ import 'package:shared/shared.dart';
 import 'split_view.dart';
 import 'audio_playback_controls.dart';
 import 'global_constraint_page.dart';
+import 'holiday_calendar_page.dart';
 
 class MyHomePage extends StatefulWidget {
   final Future<void> Function() onLogout;
@@ -29,6 +30,8 @@ class MyHomePage extends StatefulWidget {
 }
 
 class _MyHomePageState extends State<MyHomePage> {
+  StreamSubscription<ViewResult?>? _treeSubscription;
+
   MediaBase? _selectedMediaBase;
   late final IndexedTreeNode<dynamic> treeRoot = IndexedTreeNode.root();
   bool _isReordering = false;
@@ -204,7 +207,7 @@ class _MyHomePageState extends State<MyHomePage> {
       includeDocs: true,
     );
 
-    treeView.listen((ViewResult? res) async {
+    _treeSubscription = treeView.listen((ViewResult? res) async {
       if (!mounted) return;
       if (res != null) {
         _mergeTree(res);
@@ -240,6 +243,7 @@ class _MyHomePageState extends State<MyHomePage> {
 
   @override
   void dispose() {
+    _treeSubscription?.cancel();
     if (di.isRegistered<HearingStatsService>()) {
       di<HearingStatsService>().removeListener(_onStatsChanged);
     }
@@ -323,6 +327,12 @@ class _MyHomePageState extends State<MyHomePage> {
                     builder: (_) => const GlobalConstraintPage(),
                   ),
                 );
+              } else if (value == 'holiday_calendar') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const HolidayCalendarPage(),
+                  ),
+                );
               } else if (value == 'about') {
                 _showAbout();
               } else if (value == 'logout') {
@@ -335,6 +345,15 @@ class _MyHomePageState extends State<MyHomePage> {
                 child: ListTile(
                   leading: const Icon(Icons.public),
                   title: Text(l10n.companionGlobalConstraintsMenu),
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'holiday_calendar',
+                child: ListTile(
+                  leading: const Icon(Icons.beach_access),
+                  title: Text(l10n.dayHolidays),
                   contentPadding: EdgeInsets.zero,
                   visualDensity: VisualDensity.compact,
                 ),
