@@ -56,15 +56,28 @@ readonly SOURCE_COMMIT=$(git rev-parse "${TAG}^{commit}")
 readonly SOURCE_TREE=$(git rev-parse "${TAG}^{tree}")
 readonly SOURCE_MSG=$(git log -1 --format='%B' "${SOURCE_COMMIT}")
 
-# ── Ensure the release branch exists ────────────────────────────────
+# ── Sync the release branch with GitHub ─────────────────────────────
+# Releases may have been published from another machine. Building on a stale
+# local branch would drop those releases from the GitHub history.
 
-if ! git show-ref --verify --quiet "refs/heads/${RELEASE_BRANCH}"; then
-    # Local branch missing — fetch remote to see if it already has history
-    echo "Local '${RELEASE_BRANCH}' branch not found, fetching from '${REMOTE}'..."
-    git fetch "${REMOTE}" main 2>/dev/null || true
-    if git show-ref --verify --quiet "refs/remotes/${REMOTE}/main"; then
-        echo "Rebuilding '${RELEASE_BRANCH}' from ${REMOTE}/main..."
-        git update-ref "refs/heads/${RELEASE_BRANCH}" "$(git rev-parse ${REMOTE}/main)"
+REMOTE_HEAD=$(git ls-remote "${REMOTE}" refs/heads/main | cut -f1) \
+    || die "Cannot reach '${REMOTE}'. Nothing was published."
+
+if [[ -n "${REMOTE_HEAD}" ]]; then
+    git fetch --quiet "${REMOTE}" "+refs/heads/main:refs/remotes/${REMOTE}/main" \
+        || die "Cannot fetch from '${REMOTE}'. Nothing was published."
+    REMOTE_HEAD=$(git rev-parse "refs/remotes/${REMOTE}/main")
+
+    if ! git show-ref --verify --quiet "refs/heads/${RELEASE_BRANCH}"; then
+        echo "Creating '${RELEASE_BRANCH}' from ${REMOTE}/main..."
+        git update-ref "refs/heads/${RELEASE_BRANCH}" "${REMOTE_HEAD}"
+    elif git merge-base --is-ancestor "${REMOTE_HEAD}" "refs/heads/${RELEASE_BRANCH}"; then
+        : # up to date, or ahead because an earlier push failed
+    elif git merge-base --is-ancestor "refs/heads/${RELEASE_BRANCH}" "${REMOTE_HEAD}"; then
+        echo "Updating '${RELEASE_BRANCH}' to ${REMOTE}/main (published from another machine)..."
+        git update-ref "refs/heads/${RELEASE_BRANCH}" "${REMOTE_HEAD}"
+    else
+        die "'${RELEASE_BRANCH}' and '${REMOTE}/main' have diverged. Nothing was published. Compare them with: git log --oneline --graph ${RELEASE_BRANCH} ${REMOTE}/main"
     fi
 fi
 
@@ -93,7 +106,8 @@ git update-ref "refs/heads/${RELEASE_BRANCH}" "${NEW_COMMIT}"
 
 echo "Pushing ${TAG} → ${REMOTE}/main ..."
 
-git push "${REMOTE}" "${RELEASE_BRANCH}:refs/heads/main" --force-with-lease
+# No force: the push must fail rather than rewrite the published history.
+git push "${REMOTE}" "${RELEASE_BRANCH}:refs/heads/main"
 git tag --force "github-${TAG}" "${NEW_COMMIT}"
 git push "${REMOTE}" "github-${TAG}" --force
 

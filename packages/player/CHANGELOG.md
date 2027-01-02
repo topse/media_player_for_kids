@@ -1,5 +1,9 @@
 # Changelog – Player
 
+## 2.22.2 - 2027-1202
+- upgrade dependencies
+- use dart_couch 2.4.0
+
 ## 2.20.0 - 2026-12-31
 - Cover wird im Querformat auch auf Handys angezeigt
 - Hörregeln berücksichtigen Ferien und Feiertage
